@@ -1,7 +1,5 @@
 # Business Requirements Document (BRD)
 
-> Draft - work in progress
-
 **Tên dự án:** Smart Hospital Platform — Hệ thống Quản lý Y tế Số
 **Phiên bản:** v1.0
 **Ngày cập nhật:** 2026-12-07
@@ -328,49 +326,136 @@ Môi trường staging chạy với dữ liệu giả và lượng dữ liệu n
 
 ---
 
-## Old notes (outdated)
+## 9. Yêu cầu phi chức năng có thể đo lường (Measurable NFRs)
 
-> 2. Dữ liệu đọc bằng quyền của người dùng đang gọi; không dùng tài khoản hệ thống để lấy dữ liệu cho AI.
-> 3. Tên, số điện thoại, email, địa chỉ, mã định danh bị loại bỏ trước khi gửi tới nhà cung cấp LLM.
-> 4. Đầu ra phải đúng cấu trúc quy định và được kiểm tra trước khi hiển thị; không đạt thì dùng phương án dự phòng.
-> 5. Giao diện ghi rõ "Bản nháp do AI tạo, cần nhân viên y tế xác nhận"; AI không chẩn đoán và không kê đơn.
-> 6. Nội dung trong hồ sơ và câu hỏi người dùng được xử lý như dữ liệu, không phải chỉ dẫn cho hệ thống.
-> 
-> ### 7.5. Vận hành
-> 
-> | Mã FR | Phân hệ      | Mô tả yêu cầu chức năng                                                                         | Ưu tiên | Tiêu chí nghiệm thu (Acceptance Criteria)                                    | Trạng thái                            |
-> | :---- | :----------- | :---------------------------------------------------------------------------------------------- | :-----: | :--------------------------------------------------------------------------- | :------------------------------------ |
-> | FR-25 | Health check | Endpoint báo trạng thái ứng dụng, database và cache                                             |    M    | Load balancer dùng endpoint để loại task lỗi; trả trạng thái từng thành phần | Đã có                                 |
-> | FR-26 | Triển khai   | Mỗi thay đổi trên `main` được kiểm thử, đóng gói image theo mã commit và triển khai lên staging |    M    | Không cần thao tác tay ngoài phê duyệt; rollback được về image trước         | CI đã có; CD cần làm                  |
-> | FR-27 | Giám sát     | Dashboard và cảnh báo cho API, database, cache, AI và chi phí                                   |    M    | Cảnh báo gửi tới kênh của nhóm vận hành; có dashboard tổng quan              | Cần làm                               |
-> | FR-28 | Sao lưu      | Sao lưu tự động database và quy trình khôi phục                                                 |    M    | Đã diễn tập khôi phục ít nhất một lần và ghi thời gian thực tế               | Sao lưu đã khai báo; diễn tập cần làm |
-> 
-> ---
-> 
-> ## 8. Giả định về tải & Dữ liệu (Workload & Scale Assumptions)
-> 
-> > _Định lượng rõ quy mô ngay trong BRD để làm đầu vào cho bài toán thiết kế Cloud và kiểm thử chịu tải._
-> 
-> Cách ước tính mức cơ sở: 1.500 lượt khám/ngày; mỗi lượt đặt lịch khoảng 30 request API, mỗi lượt khám khoảng 60 request (đa số là đọc) → khoảng 135.000 request/ngày. Giờ cao điểm 7–9 giờ chiếm 30% lưu lượng → trung bình khoảng 11 request/giây, nhân hệ số đột biến 3 → **khoảng 35 request/giây**. Mỗi người dùng đang hoạt động gửi trung bình một request mỗi 4–5 giây → khoảng 150 người dùng đồng thời.
-> 
-> | Thông số                                     | Mức cơ sở (1x — Baseline) | Mức cao điểm (5x) | Mức đột biến (10x) | Ghi chú / Cơ sở ước tính                                                                         |
-> | :------------------------------------------- | :-----------------------: | :---------------: | :----------------: | :----------------------------------------------------------------------------------------------- |
-> | Bệnh nhân có tài khoản                       |           5.000           |      25.000       |       50.000       | Một cơ sở quy mô vừa; mức 5x/10x tương ứng mở rộng nhiều cơ sở                                   |
-> | Bác sĩ / nhân viên                           |          50 / 20          |     250 / 100     |     500 / 200      | 30 lượt khám/bác sĩ/ngày                                                                         |
-> | Lượt khám / ngày                             |           1.500           |       7.500       |       15.000       |                                                                                                  |
-> | Người dùng đồng thời (CCU)                   |        khoảng 150         |    khoảng 750     |    khoảng 1.500    | Giờ cao điểm buổi sáng                                                                           |
-> | Lưu lượng request (RPS, đỉnh)                |         khoảng 35         |    khoảng 175     |     khoảng 350     | Read : Write ≈ 90 : 10                                                                           |
-> | Yêu cầu đặt lịch đồng thời vào một khung giờ |            10             |        50         |        100         | Kịch bản tranh chấp dùng cho BO-02                                                               |
-> | Lượt gọi AI / ngày                           |       khoảng 2.500        |   khoảng 12.500   |   khoảng 25.000    | 1.500 tóm tắt trước khám + 1.000 gợi ý/hỏi đáp                                                   |
-> | Tăng trưởng database / tháng                 |       khoảng 4–5 GB       |  khoảng 20–25 GB  |    khoảng 45 GB    | Ước tính 100 KB/lượt khám gồm bản ghi, lịch sử phiên bản và chỉ mục; cần đo lại bằng dữ liệu thử |
-> | Tăng trưởng tệp / tháng                      |       khoảng 4–5 GB       |  khoảng 20–25 GB  |    khoảng 45 GB    | 20% lượt khám có một tệp PDF khoảng 500 KB                                                       |
-> 
-> Môi trường staging chạy với dữ liệu giả và lượng dữ liệu nhỏ hơn nhiều; các mức trên dùng cho load test và lập luận dung lượng. Mức 10x không bắt buộc đạt NFR hiệu năng, nhưng phải xác định được nút cổ chai và hệ thống giảm tải có kiểm soát.
-> 
-> ---
-> 
+_Mọi NFR bắt buộc phải có **chỉ số cụ thể** và **cách đo kiểm**. Môi trường đo: staging AWS với cấu hình trong [infra/aws](../infra/aws/README.md), trừ khi ghi khác._
 
-## TODO
+| Nhóm                          | Mã NFR | Yêu cầu cụ thể (Đo lường được)                                                                                                                                                                                                                         | Phương pháp kiểm chứng                                                             |
+| :---------------------------- | :----- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| **Hiệu năng**                 | NFR-01 | Ở tải 1x: API đọc p95 ≤ 300 ms; API ghi (đặt lịch, ghi hồ sơ) p95 ≤ 800 ms; tỉ lệ lỗi 5xx < 1%                                                                                                                                                         | Load test k6 theo kịch bản luồng E2E                                               |
+| **Tính đúng khi đồng thời**   | NFR-02 | 100 yêu cầu đặt cùng một Slot → đúng 1 lịch hẹn thành công, 0 lịch trùng                                                                                                                                                                               | Kiểm thử đồng thời + truy vấn đối chiếu database                                   |
+| **Khả năng mở rộng**          | NFR-03 | Ở tải 5x: tỉ lệ lỗi < 1% và p95 không vượt 2 lần ngưỡng NFR-01 sau khi tự động mở rộng số task API (có trần tối đa); ở 10x: giới hạn tốc độ và giảm tải có kiểm soát, database không sập, nút cổ chai được ghi nhận                                    | Stress test 5x và 10x, metric CloudWatch                                           |
+| **Độ sẵn sàng**               | NFR-04 | Độ sẵn sàng 99,5% trong thời gian vận hành staging; chấp nhận triển khai một Availability Zone                                                                                                                                                         | Health check load balancer, kiểm tra tổng hợp định kỳ                              |
+| **Chịu lỗi & Khôi phục**      | NFR-05 | Task API lỗi được thay tự động trong ≤ 5 phút; RPO ≤ 5 phút (khôi phục theo thời điểm); RTO ≤ 60 phút; AI hoặc lưu tệp lỗi không chặn luồng khám                                                                                                       | Fault injection theo mục 6.3; diễn tập khôi phục database                          |
+| **Bảo mật & Riêng tư**        | NFR-06 | Toàn bộ kết nối bên ngoài qua HTTPS/TLS; dữ liệu lưu trữ được mã hóa; mật khẩu băm, bí mật lưu ở dịch vụ quản lý bí mật; quyền tối thiểu cho từng thành phần; giới hạn tốc độ trả 429; không ghi mật khẩu, token, nội dung hồ sơ vào log               | Security checklist, kiểm thử 401/403/429, OWASP ZAP baseline (0 cảnh báo mức High) |
+| **Khả năng quan sát**         | NFR-07 | 100% request có request ID và trace ID trong log; metric độ trễ, tỉ lệ lỗi, lưu lượng; cảnh báo khi tỉ lệ 5xx > 5% trong 5 phút, khi không còn task khỏe, khi database/cache quá tải; cảnh báo kích hoạt trong ≤ 5 phút                                | Dashboard CloudWatch, lịch sử cảnh báo khi fault injection                         |
+| **Triển khai**                | NFR-08 | Từ merge tới chạy trên staging < 30 phút; rollback về phiên bản trước < 10 phút; triển khai không gián đoạn dịch vụ                                                                                                                                    | Log GitHub Actions và ECS                                                          |
+| **Chi phí**                   | NFR-09 | Hạ tầng staging ≤ 150 USD/tháng khi chạy liên tục; cảnh báo ngân sách ở 80%; log giữ có thời hạn; số task tự động mở rộng có trần                                                                                                                      | AWS Pricing Calculator, AWS Budgets, báo cáo billing                               |
+| **AI — chất lượng & an toàn** | NFR-10 | Tóm tắt: trích dẫn hợp lệ 100%, không bỏ sót dị ứng đang hoạt động 100%; gợi ý chuyên khoa: phát hiện dấu hiệu nguy hiểm 100%, báo cáo accuracy top-1/top-3; hỏi đáp: lộ dữ liệu trái quyền = 0; không có thông tin định danh trong dữ liệu gửi ra LLM | Bộ đánh giá dữ liệu giả (≥ 20 ca mỗi kỹ năng), kiểm thử prompt injection           |
+| **AI — hiệu năng & chi phí**  | NFR-11 | p95 ≤ 10 giây; quá 15 giây chuyển phương án dự phòng; chi phí LLM staging ≤ 10 USD/tháng; báo cáo token và chi phí trung bình mỗi lượt                                                                                                                 | Bộ đánh giá, metric token, hóa đơn nhà cung cấp                                    |
 
-- TBD: remaining sections
-- TBD: review with team
+---
+
+## 10. Ràng buộc, Phụ thuộc & Rủi ro (Constraints, Dependencies & Risks)
+
+### 10.1. Ràng buộc (Constraints)
+
+- **Thời gian:** hoàn thiện trong khung thời gian học kỳ; các hạng mục được ưu tiên theo thứ tự ở mục 10.4.
+- **Ngân sách:** dùng tài khoản AWS sinh viên/credit; không vượt trần NFR-09 và NFR-11; staging được tắt hoặc hủy ngoài thời gian kiểm thử và demo.
+- **Nhân lực:** nhóm bốn người, mỗi hạng mục một người chịu trách nhiệm cuối cùng.
+- **Chuẩn dữ liệu:** dữ liệu y tế theo HL7 FHIR R4; sinh hiệu theo LOINC/UCUM.
+- **Pháp lý & dữ liệu:** dữ liệu sức khỏe là dữ liệu cá nhân nhạy cảm theo quy định bảo vệ dữ liệu cá nhân của Việt Nam; dự án **chỉ dùng dữ liệu giả**, không dùng dữ liệu bệnh nhân thật ở bất kỳ môi trường nào.
+- **Mã nguồn mở:** hệ thống sử dụng các thư viện và thành phần nền tảng dữ liệu FHIR mã nguồn mở theo giấy phép Apache-2.0; giữ nguyên thông báo bản quyền và giấy phép theo [LICENSE](../LICENSE.txt) và [NOTICE](../NOTICE).
+- **Cloud:** triển khai trên AWS, một vùng, một Availability Zone cho staging.
+
+### 10.2. Phụ thuộc bên ngoài (External Dependencies)
+
+| Phụ thuộc                                | Dùng cho                                            | Tác động nghiệp vụ khi ngừng hoạt động                                                       |
+| :--------------------------------------- | :-------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| AWS ECS Fargate, ALB, Route 53, ACM      | Chạy ứng dụng, cân bằng tải, tên miền, TLS          | Toàn bộ hệ thống không truy cập được; phụ thuộc SLA của AWS                                  |
+| AWS RDS PostgreSQL                       | Lưu toàn bộ dữ liệu nghiệp vụ                       | Không đặt lịch và không ghi hồ sơ được; khôi phục từ bản sao lưu                             |
+| AWS ElastiCache Redis                    | Cache, phiên đăng nhập, giới hạn tốc độ, hạn mức AI | Ảnh hưởng đăng nhập và giới hạn tốc độ; mức ảnh hưởng chính xác phải đo bằng fault injection |
+| AWS S3                                   | Tệp kết quả                                         | Không đính kèm/tải tệp được; luồng khám vẫn hoàn tất                                         |
+| AWS Secrets Manager, CloudWatch, Budgets | Bí mật, log, metric, cảnh báo, ngân sách            | Mất giám sát hoặc cảnh báo; ứng dụng vẫn chạy với bí mật đã nạp                              |
+| Nhà cung cấp LLM qua API                 | AI Assistant                                        | AI chuyển sang phương án dự phòng; luồng E2E không bị ảnh hưởng                              |
+| GitHub, GitHub Actions, ECR              | Mã nguồn, CI/CD, image                              | Không triển khai được phiên bản mới; hệ thống đang chạy không bị ảnh hưởng                   |
+| Thư viện npm và image nền                | Xây dựng ứng dụng                                   | Rủi ro lỗ hổng chuỗi cung ứng; khóa phiên bản bằng lock file                                 |
+
+Email/SMS không thuộc phạm vi MVP nên không là phụ thuộc vận hành.
+
+### 10.3. Quản trị rủi ro (Risks & Mitigations)
+
+| Mã rủi ro | Mô tả rủi ro                                                                        |   Mức độ   | Phương án giảm thiểu                                                                                                     |
+| :-------- | :---------------------------------------------------------------------------------- | :--------: | :----------------------------------------------------------------------------------------------------------------------- |
+| R-01      | Phạm vi phình to do phát triển thêm tính năng ngoài luồng chính                     |    Cao     | Khóa mục 5.2; mọi tính năng mới phải gắn với một bước của luồng E2E và được nhóm duyệt                                   |
+| R-02      | Rò rỉ dữ liệu giữa bệnh nhân hoặc giữa bác sĩ không được phân công                  |    Cao     | Phân quyền ở backend; bộ kiểm thử truy cập chéo bắt buộc trong CI; AI đọc bằng quyền người dùng                          |
+| R-03      | AI trả lời sai hoặc bịa thông tin y khoa                                            |    Cao     | AI chỉ tóm tắt và gợi ý, có trích dẫn bắt buộc, kiểm tra đầu ra, nhãn bản nháp; bác sĩ quyết định cuối cùng; bộ đánh giá |
+| R-04      | Prompt injection qua nội dung hồ sơ hoặc câu hỏi                                    | Trung bình | AI không có công cụ ghi; đầu ra bị kiểm tra cấu trúc và trích dẫn; ca kiểm thử injection trong bộ đánh giá               |
+| R-05      | Vượt ngân sách Cloud do quên tắt tài nguyên, log lớn hoặc tự mở rộng không giới hạn | Trung bình | Cảnh báo ngân sách 80%, thời hạn lưu log, trần số task, quy trình tắt/hủy staging ngoài giờ                              |
+| R-06      | Vượt chi phí LLM do lạm dụng                                                        | Trung bình | Hạn mức theo người dùng/ngày, giới hạn tốc độ, giới hạn độ dài đầu vào/đầu ra, cờ tắt AI                                 |
+| R-07      | Triển khai bản lỗi hoặc thay đổi schema không quay lui được                         | Trung bình | Kiểm thử trước triển khai, rollback tự động, image theo mã commit; thay đổi schema chỉ theo hướng tương thích ngược      |
+| R-08      | Thiếu thời gian cho triển khai cloud và đo lường                                    |    Cao     | Ưu tiên theo mục 10.4; dừng phát triển tính năng mới trước giai đoạn đo lường                                            |
+| R-09      | Mất dữ liệu do sự cố database                                                       |    Thấp    | Sao lưu tự động, khôi phục theo thời điểm, diễn tập khôi phục                                                            |
+| R-10      | Lộ bí mật (mật khẩu database, API key LLM)                                          | Trung bình | Bí mật trong Secrets Manager, không commit vào mã nguồn, quyền đọc bí mật chỉ cấp cho task cần dùng                      |
+
+### 10.4. Thứ tự ưu tiên khi thiếu nguồn lực
+
+Luồng E2E → triển khai và CD → giám sát → đo NFR và fault injection → bảo mật → chi phí → FR-21 → FR-20 → FR-22 → FR-23. Khi cần cắt giảm, cắt từ cuối danh sách lên.
+
+---
+
+## 11. Truy vết yêu cầu tới câu hỏi Architecture Defense
+
+| Câu hỏi                        | Nội dung trả lời trong BRD                    | Tài liệu/bằng chứng bổ sung                         |
+| :----------------------------- | :-------------------------------------------- | :-------------------------------------------------- |
+| 1. Business problem            | Mục 2, 3                                      | —                                                   |
+| 2. Workload assumptions        | Mục 8                                         | Kịch bản load test                                  |
+| 3. Measurable NFRs             | Mục 9                                         | Báo cáo đo                                          |
+| 4. Why this architecture       | Mục 5.1 (không queue/worker, AI nội bộ)       | [ARCHITECTURE](architecture/ARCHITECTURE.md)        |
+| 5. Why this database / storage | FR-09, FR-18, FR-20                           | [ARCHITECTURE](architecture/ARCHITECTURE.md)        |
+| 6. 5x / 10x load               | Mục 8, NFR-03                                 | Báo cáo stress test                                 |
+| 7. Dependency fails            | Mục 6.3, 10.2, NFR-05                         | Báo cáo fault injection                             |
+| 8. Deploy and rollback         | FR-26, NFR-08, R-07                           | Workflow CI/CD, [infra/aws](../infra/aws/README.md) |
+| 9. Protect data and access     | Mục 4.2, FR-01–FR-06, NFR-06                  | Kết quả kiểm thử phân quyền, ZAP                    |
+| 10. System healthy             | FR-25, FR-27, NFR-07                          | Dashboard, lịch sử cảnh báo                         |
+| 11. Cost                       | BO-06, BO-07, NFR-09, NFR-11                  | Bảng ước tính chi phí, AWS Budgets                  |
+| 12. AI quality, safety, cost   | FR-21–FR-24, NFR-10, NFR-11, R-03, R-04, R-06 | Báo cáo bộ đánh giá AI                              |
+
+---
+
+## 12. Bảng thuật ngữ & Tham chiếu (Glossary & References)
+
+### 12.1. Thuật ngữ
+
+| Thuật ngữ                  | Định nghĩa                                                                                        |
+| :------------------------- | :------------------------------------------------------------------------------------------------ |
+| HL7 FHIR R4                | Chuẩn trao đổi dữ liệu y tế; dữ liệu được biểu diễn thành các resource JSON truy cập qua REST API |
+| Resource                   | Một đơn vị dữ liệu FHIR, ví dụ Patient, Practitioner, Appointment, Encounter                      |
+| Patient / Practitioner     | Hồ sơ bệnh nhân / hồ sơ nhân viên y tế                                                            |
+| Schedule / Slot            | Lịch làm việc của bác sĩ / một khung giờ cụ thể trong lịch, trạng thái trống hoặc bận             |
+| Appointment                | Lịch hẹn khám, có trạng thái booked, arrived, fulfilled, cancelled, noshow                        |
+| Encounter                  | Một lượt khám thực tế giữa bệnh nhân và nhân viên y tế                                            |
+| Observation                | Kết quả đo hoặc quan sát, ví dụ mạch, nhiệt độ, huyết áp                                          |
+| Condition                  | Chẩn đoán hoặc vấn đề sức khỏe                                                                    |
+| AllergyIntolerance         | Dị ứng hoặc không dung nạp                                                                        |
+| HealthcareService          | Dịch vụ khám do một khoa cung cấp                                                                 |
+| LOINC / UCUM               | Bộ mã chuẩn cho xét nghiệm và sinh hiệu / bộ mã chuẩn cho đơn vị đo                               |
+| Compartment                | Tập dữ liệu thuộc về một bệnh nhân; dùng để giới hạn bệnh nhân chỉ thấy dữ liệu của mình          |
+| AccessPolicy               | Chính sách truy cập dữ liệu gắn với tài khoản, được kiểm tra ở backend                            |
+| entered-in-error / amended | Trạng thái đánh dấu bản ghi nhập nhầm / đã được sửa; bản gốc vẫn giữ trong lịch sử                |
+| PKCE                       | Cơ chế bảo vệ luồng đăng nhập OAuth2 cho ứng dụng chạy trên trình duyệt                           |
+| PHI / PII                  | Thông tin sức khỏe được bảo vệ / thông tin định danh cá nhân                                      |
+| MVP                        | Phiên bản tối thiểu nhưng hoàn chỉnh một luồng nghiệp vụ, đủ để vận hành và đánh giá              |
+| p50 / p95                  | 50% / 95% số request có độ trễ nhỏ hơn hoặc bằng giá trị này                                      |
+| RPS / CCU                  | Số request mỗi giây / số người dùng đồng thời                                                     |
+| SLA / SLO                  | Cam kết mức dịch vụ / mục tiêu mức dịch vụ nội bộ                                                 |
+| RPO / RTO                  | Lượng dữ liệu tối đa có thể mất tính theo thời gian / thời gian tối đa để khôi phục dịch vụ       |
+| Fault injection            | Chủ động gây lỗi một thành phần để kiểm chứng hành vi chịu lỗi                                    |
+| Idempotency                | Gửi lại cùng một yêu cầu không tạo thêm tác động                                                  |
+| LLM                        | Mô hình ngôn ngữ lớn dùng cho AI Assistant                                                        |
+| Prompt injection           | Nội dung đầu vào cố tình chứa chỉ dẫn nhằm thay đổi hành vi của AI                                |
+| Fallback                   | Phương án dự phòng không dùng AI khi AI lỗi hoặc đầu ra không đạt                                 |
+| IaC                        | Hạ tầng được khai báo bằng mã (AWS CDK)                                                           |
+
+### 12.2. Tài liệu tham chiếu
+
+| Tài liệu                                        | Nội dung                                                        |
+| :---------------------------------------------- | :-------------------------------------------------------------- |
+| [requirements.md](requirements.md)              | Yêu cầu môn học và 12 câu hỏi Architecture Defense              |
+| [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Kiến trúc hệ thống hiện tại, dữ liệu, phân quyền                |
+| [API.md](architecture/API.md)                   | Endpoint và mã lỗi                                              |
+| [PLAN.md](PLAN.md)                              | Lộ trình và trạng thái theo tuần                                |
+| [CONTEXT.md](development/CONTEXT.md)            | Bối cảnh kỹ thuật dùng chung                                    |
+| [AI-RESEARCH.md](research/AI-RESEARCH.md)       | Khảo sát phương án LLM và kế hoạch đánh giá                     |
+| [infra/aws/README.md](../infra/aws/README.md)   | Hạ tầng AWS dưới dạng mã                                        |
+| Kế hoạch kiểm thử                               | Sẽ bổ sung: load test, fault injection, bảo mật, bộ đánh giá AI |
