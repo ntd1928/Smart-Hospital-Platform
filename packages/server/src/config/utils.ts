@@ -102,78 +102,6 @@ export function addDefaults(config: MedplumServerConfig): ServerConfig {
   return config as ServerConfig;
 }
 
-// old implementation, keep for reference
-//   config.awsRegion ||= DEFAULT_AWS_REGION;
-//   config.botLambdaLayerName ||= 'medplum-bot-layer';
-//   config.bcryptHashSalt ||= 10;
-//   config.bullmq = { concurrency: 20, removeOnComplete: { count: 1 }, removeOnFail: { count: 1 }, ...config.bullmq };
-//   config.shutdownTimeoutMilliseconds ??= 30_000;
-//   config.accurateCountThreshold ??= 1_000_000;
-//   config.maxSearchOffset ??= 10_000;
-//   config.defaultBotRuntimeVersion ??= 'awslambda';
-//   config.storeBotInput ??= true;
-//   config.defaultProjectFeatures ??= [];
-//   config.defaultProjectSystemSetting ??= [];
-//   config.emailProvider ||= config.smtp ? 'smtp' : 'awsses';
-//   config.dispatchEnabled ??= true;
-//   config.subscriptionsEnabled ??= true;
-//   config.autoDownloadEnabled ??= true;
-//   config.serverScopedSubscriptionsEnabled ??= false;
-//   config.base64BinaryMaxBytes ??= 1 * 1024 * 1024; // 1 MB default cap for base64Binary
-//   config.inlineAttachmentsMaxTotalBytes ??= 0;
-//   // History:
-//   // Before, the default "auth rate limit" was 600 per 15 minutes, but used "MemoryStore" rather than "RedisStore"
-//   // That meant that the rate limit was per server instance, rather than per server cluster
-//   // The value was primarily tuned for one particular cluster with 6 server instances
-//   // Therefore, to maintain parity, the new default "auth rate limit" is 1200 per 15 minutes
-//   config.rateLimitsEnabled ??= true;
-//   config.defaultRateLimit ??= 60_000;
-//   config.defaultAuthRateLimit ??= 160;
-//   config.defaultMfaRateLimit ??= 10;
-//   config.defaultFhirQuota ??= 50_000;
-//   config.defaultMaxUserWebSocketSubscriptions ??= 20;
-//   config.asyncDelayScaling ??= 5;
-//   config.aiRealtimeTranscriptionUrl ??= 'wss://api.openai.com/v1/realtime?intent=transcription';
-// 
-//   const ignoredResourceTypes = projectAdminResourceTypes.filter((rt) => config.disableChainedSearch?.includes(rt));
-//   for (const resourceType of ignoredResourceTypes) {
-//     getLogger().warn(`Ignoring ${resourceType} in disableChainedSearch: its references are always indexed`);
-//   }
-// 
-//   // Automatically generate a signing key if using built-in storage and no signing key is provided
-//   if (config.storageBaseUrl.startsWith(config.baseUrl) && !config.signingKey) {
-//     getLogger().warn(
-//       'Generating temporary signing key. Storage URLs will not work in cluster environments, and will be invalid after server restart.'
-//     );
-//     const passphrase = randomUUID();
-//     const signingKey = generateKeyPairSync('rsa', {
-//       modulusLength: 2048,
-//       publicKeyEncoding: {
-//         type: 'spki',
-//         format: 'pem',
-//       },
-//       privateKeyEncoding: {
-//         type: 'pkcs1',
-//         format: 'pem',
-//         cipher: 'aes-256-cbc',
-//         passphrase,
-//       },
-//     });
-//     config.signingKeyId = 'medplum-generated-key';
-//     config.signingKey = signingKey.privateKey;
-//     config.signingKeyPassphrase = passphrase;
-//   }
-// 
-//   if (config.shards && Object.keys(config.shards).length > 0) {
-//     for (const [shardId, shardConfig] of Object.entries(config.shards)) {
-//       (shardConfig as ShardConfig).id = shardId;
-//     }
-//   } else {
-//     config.shards = undefined;
-//   }
-//   return config as ServerConfig;
-// }
-
 type DefaultConfigKeys =
   | 'port'
   | 'issuer'
@@ -273,142 +201,9 @@ export function isIntegerConfig(key: string): boolean {
   return integerKeys.has(key);
 }
 
-// NOTE: temporary workaround
-// old implementation, keep for reference
-//   | 'aiRealtimeTranscriptionUrl'
-//   | 'asyncDelayScaling'
-//   | 'serverScopedSubscriptionsEnabled';
-// 
-// const integerKeys = new Set([
-//   'accurateCountThreshold',
-//   'bcryptHashSalt',
-//   'base64BinaryMaxBytes',
-//   'defaultAuthRateLimit',
-//   'defaultMfaRateLimit',
-//   'defaultFhirQuota',
-//   'defaultRateLimit',
-//   'heartbeatMilliseconds',
-//   'keepAliveTimeout',
-//   'maxBotLogLengthForLogs',
-//   'maxBotLogLengthForResource',
-//   'maxSearchOffset',
-//   'inlineAttachmentsMaxTotalBytes',
-//   'mfaAuthenticatorWindow',
-//   'port',
-//   'shutdownTimeoutMilliseconds',
-//   'transactionAttempts',
-//   'transactionExpBackoffBaseDelayMs',
-//   'idleInTransactionLogThresholdMs',
-//   'fhirSearchMinLimit',
-// 
-//   'database.maxConnections',
-//   'database.minConnections',
-//   'database.maxConnectionUses',
-//   'database.idleTimeoutMs',
-//   'database.connectionTimeoutMs',
-//   'database.port',
-//   'database.queryTimeout',
-//   'readonlyDatabase.maxConnections',
-//   'readonlyDatabase.minConnections',
-//   'readonlyDatabase.maxConnectionUses',
-//   'readonlyDatabase.idleTimeoutMs',
-//   'readonlyDatabase.connectionTimeoutMs',
-//   'readonlyDatabase.port',
-//   'readonlyDatabase.queryTimeout',
-// 
-//   'redis.db',
-//   'redis.port',
-//   'cacheRedis.db',
-//   'cacheRedis.port',
-//   'rateLimitRedis.db',
-//   'rateLimitRedis.port',
-//   'pubSubRedis.db',
-//   'pubSubRedis.port',
-//   'backgroundJobsRedis.db',
-//   'backgroundJobsRedis.port',
-// 
-//   'smtp.port',
-// 
-//   'bullmq.concurrency',
-//   'bullmq.globalConcurrency',
-// 
-//   'fission.routerPort',
-// ]);
-// 
-// export function isIntegerConfig(key: string): boolean {
-//   return integerKeys.has(key);
-// }
-
 export function isFloatConfig(_key: string): boolean {
   return false;
 }
-
-// old implementation, keep for reference
-//   | 'serverScopedSubscriptionsEnabled';
-// 
-// const integerKeys = new Set([
-//   'accurateCountThreshold',
-//   'bcryptHashSalt',
-//   'base64BinaryMaxBytes',
-//   'defaultAuthRateLimit',
-//   'defaultMfaRateLimit',
-//   'defaultFhirQuota',
-//   'defaultRateLimit',
-//   'heartbeatMilliseconds',
-//   'keepAliveTimeout',
-//   'maxBotLogLengthForLogs',
-//   'maxBotLogLengthForResource',
-//   'maxSearchOffset',
-//   'inlineAttachmentsMaxTotalBytes',
-//   'mfaAuthenticatorWindow',
-//   'port',
-//   'shutdownTimeoutMilliseconds',
-//   'transactionAttempts',
-//   'transactionExpBackoffBaseDelayMs',
-//   'idleInTransactionLogThresholdMs',
-//   'fhirSearchMinLimit',
-// 
-//   'database.maxConnections',
-//   'database.minConnections',
-//   'database.maxConnectionUses',
-//   'database.idleTimeoutMs',
-//   'database.connectionTimeoutMs',
-//   'database.port',
-//   'database.queryTimeout',
-//   'readonlyDatabase.maxConnections',
-//   'readonlyDatabase.minConnections',
-//   'readonlyDatabase.maxConnectionUses',
-//   'readonlyDatabase.idleTimeoutMs',
-//   'readonlyDatabase.connectionTimeoutMs',
-//   'readonlyDatabase.port',
-//   'readonlyDatabase.queryTimeout',
-// 
-//   'redis.db',
-//   'redis.port',
-//   'cacheRedis.db',
-//   'cacheRedis.port',
-//   'rateLimitRedis.db',
-//   'rateLimitRedis.port',
-//   'pubSubRedis.db',
-//   'pubSubRedis.port',
-//   'backgroundJobsRedis.db',
-//   'backgroundJobsRedis.port',
-// 
-//   'smtp.port',
-// 
-//   'bullmq.concurrency',
-//   'bullmq.globalConcurrency',
-// 
-//   'fission.routerPort',
-// ]);
-// 
-// export function isIntegerConfig(key: string): boolean {
-//   return integerKeys.has(key);
-// }
-// 
-// export function isFloatConfig(_key: string): boolean {
-//   return false;
-// }
 
 const booleanKeys = new Set([
   'allowUnsafeOutbound',
@@ -442,7 +237,6 @@ export function isBooleanConfig(key: string): boolean {
   return booleanKeys.has(key);
 }
 
-// TODO: add logging
 const objectKeys = new Set([
   'capabilityStatement',
   'tls',
@@ -464,7 +258,6 @@ export function isObjectConfig(key: string): boolean {
   return objectKeys.has(key);
 }
 
-// TODO: validate input
 const arrayKeys = new Set(['blockedEmailDomains', 'disableChainedSearch']);
 
 export function isArrayConfig(key: string): boolean {
