@@ -19,29 +19,6 @@ export const syntheticR4Project: WithId<Project> = {
   exportedResourceType: ['StructureDefinition', 'ValueSet', 'CodeSystem', 'SearchParameter', 'OperationDefinition'],
 };
 
-// NOTE: temporary workaround
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { WithId } from '@medplum/core';
-// import type { Project, UserSecurityRequest } from '@medplum/fhirtypes';
-// 
-// /**
-//  * The hardcoded ID for the base FHIR R4 Project.
-//  *
-//  * This is a UUIDv5 of the string "R4" in the nil UUID namespace.
-//  *
-//  *     r4ProjectId = v5('R4', nullUuid)
-//  */
-// export const r4ProjectId = '161452d9-43b7-5c29-aa7b-c85680fa45c6';
-// 
-// export const syntheticR4Project: WithId<Project> = {
-//   resourceType: 'Project',
-//   id: r4ProjectId,
-//   name: 'FHIR R4',
-//   exportedResourceType: ['StructureDefinition', 'ValueSet', 'CodeSystem', 'SearchParameter', 'OperationDefinition'],
-// };
-
 /**
  * The hardcoded ID used in `projectId` columns in the database for system resources,
  * that is, resources that are not associated with a specific project.
@@ -85,4 +62,17 @@ export const USER_SECURITY_REQUEST_EXPIRATION_MS: Record<NonNullable<UserSecurit
   'verify-email': 7 * 24 * 60 * 60 * 1000, // 7 days
 };
 
-// TODO: implement remaining handlers
+/**
+ * Minimum accepted password length, in bytes.
+ */
+export const MIN_PASSWORD_LENGTH = 8;
+
+/**
+ * Maximum accepted password length, in bytes.
+ *
+ * bcrypt only consumes the first 72 bytes of its input and silently ignores the
+ * rest, so anything longer provides a false sense of security (and needlessly
+ * hashes/copies data). We cap at 72 bytes so the truncation is explicit rather
+ * than silent, and to bound work on the hashing path.
+ */
+export const MAX_PASSWORD_LENGTH = 72;
