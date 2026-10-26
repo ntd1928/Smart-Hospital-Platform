@@ -143,52 +143,6 @@ export function tryGetRequestContext(): IRequestContext | undefined {
   return requestContextStore.getStore();
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-//     super(requestId, traceId, options?.logger, loggerMetadata);
-// 
-//     this.fhirRateLimiter = getFhirRateLimiter(authState, this.logger);
-//     this.resourceCap = getResourceCap(authState, this.logger);
-// 
-//     this.authState = authState;
-//     this.repo = repo;
-//     const project = repo.currentProject();
-//     if (!project) {
-//       throw new Error('Authenticated repository must have a current project');
-//     }
-//     this.project = project;
-//     this.isAsync = options?.async ?? false;
-//   }
-// 
-//   get membership(): WithId<ProjectMembership> {
-//     return this.authState.onBehalfOfMembership ?? this.authState.membership;
-//   }
-// 
-//   get login(): Login {
-//     return this.authState.login;
-//   }
-// 
-//   get profile(): Reference<ProfileResource | Bot | ClientApplication> {
-//     return this.membership.profile;
-//   }
-// 
-//   /**
-//    * @returns a SystemRepository for the same shard as this context's repository.
-//    * Use this when you need elevated privileges within request handling.
-//    */
-//   get systemRepo(): SystemRepository {
-//     return this.repo.getSystemRepo();
-//   }
-// 
-//   [Symbol.dispose](): void {
-//     this.repo[Symbol.dispose]();
-//   }
-// }
-// 
-// export function tryGetRequestContext(): IRequestContext | undefined {
-//   return requestContextStore.getStore();
-// }
-
 export function getRequestContext(): IRequestContext {
   const ctx = requestContextStore.getStore();
   if (!ctx) {
@@ -197,7 +151,6 @@ export function getRequestContext(): IRequestContext {
   return ctx;
 }
 
-// TODO: validate input
 export function getAuthenticatedContext(): AuthenticatedRequestContext {
   const ctx = getRequestContext();
   if (!(ctx instanceof AuthenticatedRequestContext)) {
@@ -249,74 +202,6 @@ export async function attachRequestContext(req: Request, res: Response, next: Ne
   requestContextStore.run(ctx, () => next());
 }
 
-// old implementation, keep for reference
-//     this.repo[Symbol.dispose]();
-//   }
-// }
-// 
-// export function tryGetRequestContext(): IRequestContext | undefined {
-//   return requestContextStore.getStore();
-// }
-// 
-// export function getRequestContext(): IRequestContext {
-//   const ctx = requestContextStore.getStore();
-//   if (!ctx) {
-//     throw new Error('No request context available');
-//   }
-//   return ctx;
-// }
-// 
-// export function getAuthenticatedContext(): AuthenticatedRequestContext {
-//   const ctx = getRequestContext();
-//   if (!(ctx instanceof AuthenticatedRequestContext)) {
-//     throw new Error('Request is not authenticated');
-//   }
-//   return ctx;
-// }
-// 
-// export async function attachRequestContext(req: Request, res: Response, next: NextFunction): Promise<void> {
-//   const { requestId, traceId } = requestIds(req);
-// 
-//   // Echo the identifiers so that a caller can correlate its own logs with Medplum's without
-//   // having to supply (and have Medplum trust) an identifier of its own.
-//   res.set('X-Request-Id', requestId);
-//   res.set('X-Trace-Id', traceId);
-// 
-//   let logTag: string | undefined;
-//   try {
-//     logTag = getLogTag(req);
-//   } catch (err: any) {
-//     // Ensure next() is called in a request context, so later middleware (e.g. logging) can run correctly
-//     const ctx = new RequestContext(requestId, traceId);
-//     requestContextStore.run(ctx, () => next(err));
-//     return;
-//   }
-//   const loggerMetadata = logTag ? { logTag } : undefined;
-// 
-//   let ctx: RequestContext | undefined;
-//   try {
-//     const result = await authenticateTokenImpl(req);
-//     if (result) {
-//       const { authState, repo } = result;
-//       ctx = new AuthenticatedRequestContext(requestId, traceId, authState, repo, { logTag });
-//     }
-//   } catch (err: any) {
-//     // Ensure next() is called in a request context, so later middleware (e.g. logging) can run correctly
-//     ctx ??= new RequestContext(requestId, traceId, undefined, loggerMetadata);
-//     requestContextStore.run(ctx, () => {
-//       getLogger().error('Authentication error', { err: err.toString(), stack: err.stack });
-//       const outcome = badRequest('Authentication error');
-//       outcome.issue[0].diagnostics = err.toString();
-//       const wrappedErr = new OperationOutcomeError(outcome, { cause: err });
-//       next(wrappedErr);
-//     });
-//     return;
-//   }
-// 
-//   ctx ??= new RequestContext(requestId, traceId, undefined, loggerMetadata);
-//   requestContextStore.run(ctx, () => next());
-// }
-
 export function closeRequestContext(): void {
   const ctx = requestContextStore.getStore();
   if (ctx) {
@@ -331,75 +216,6 @@ export function tryRunInRequestContext<T>(requestId: string | undefined, traceId
     return fn();
   }
 }
-
-// TODO: add logging
-// old implementation, keep for reference
-// 
-// export function getAuthenticatedContext(): AuthenticatedRequestContext {
-//   const ctx = getRequestContext();
-//   if (!(ctx instanceof AuthenticatedRequestContext)) {
-//     throw new Error('Request is not authenticated');
-//   }
-//   return ctx;
-// }
-// 
-// export async function attachRequestContext(req: Request, res: Response, next: NextFunction): Promise<void> {
-//   const { requestId, traceId } = requestIds(req);
-// 
-//   // Echo the identifiers so that a caller can correlate its own logs with Medplum's without
-//   // having to supply (and have Medplum trust) an identifier of its own.
-//   res.set('X-Request-Id', requestId);
-//   res.set('X-Trace-Id', traceId);
-// 
-//   let logTag: string | undefined;
-//   try {
-//     logTag = getLogTag(req);
-//   } catch (err: any) {
-//     // Ensure next() is called in a request context, so later middleware (e.g. logging) can run correctly
-//     const ctx = new RequestContext(requestId, traceId);
-//     requestContextStore.run(ctx, () => next(err));
-//     return;
-//   }
-//   const loggerMetadata = logTag ? { logTag } : undefined;
-// 
-//   let ctx: RequestContext | undefined;
-//   try {
-//     const result = await authenticateTokenImpl(req);
-//     if (result) {
-//       const { authState, repo } = result;
-//       ctx = new AuthenticatedRequestContext(requestId, traceId, authState, repo, { logTag });
-//     }
-//   } catch (err: any) {
-//     // Ensure next() is called in a request context, so later middleware (e.g. logging) can run correctly
-//     ctx ??= new RequestContext(requestId, traceId, undefined, loggerMetadata);
-//     requestContextStore.run(ctx, () => {
-//       getLogger().error('Authentication error', { err: err.toString(), stack: err.stack });
-//       const outcome = badRequest('Authentication error');
-//       outcome.issue[0].diagnostics = err.toString();
-//       const wrappedErr = new OperationOutcomeError(outcome, { cause: err });
-//       next(wrappedErr);
-//     });
-//     return;
-//   }
-// 
-//   ctx ??= new RequestContext(requestId, traceId, undefined, loggerMetadata);
-//   requestContextStore.run(ctx, () => next());
-// }
-// 
-// export function closeRequestContext(): void {
-//   const ctx = requestContextStore.getStore();
-//   if (ctx) {
-//     ctx[Symbol.dispose]();
-//   }
-// }
-// 
-// export function tryRunInRequestContext<T>(requestId: string | undefined, traceId: string | undefined, fn: () => T): T {
-//   if (requestId && traceId) {
-//     return requestContextStore.run(new RequestContext(requestId, traceId), fn);
-//   } else {
-//     return fn();
-//   }
-// }
 
 /**
  * Runs `fn` in a new request context, generating any missing IDs.
@@ -543,56 +359,6 @@ function getResourceCap(authState: AuthState, logger?: Logger): ResourceCap | un
     ? new ResourceCap(getRateLimitRedis(), authState, projectLimit, logger ?? globalLogger)
     : undefined;
 }
-
-// old implementation, keep for reference
-//     subExtensions.push({ url: 'requestId', valueId: ctx.requestId });
-//   }
-// 
-//   if (ctx.traceId) {
-//     subExtensions.push({ url: 'traceId', valueId: ctx.traceId });
-//   }
-// 
-//   if (subExtensions.length === 0) {
-//     return undefined;
-//   }
-// 
-//   return {
-//     url: 'https://medplum.com/fhir/StructureDefinition/tracing',
-//     extension: subExtensions,
-//   };
-// }
-// 
-// function requestIds(req: Request): { requestId: string; traceId: string } {
-//   // The request ID is always minted here, never taken from the caller. A caller-controlled request
-//   // ID cannot be relied upon during an incident, because a caller can collide, reuse, or forge it.
-//   // Callers correlate using the X-Request-Id response header instead.
-//   const requestId = randomUUID();
-//   const traceId = getTraceId(req) ?? generateTraceId();
-// 
-//   return { requestId, traceId };
-// }
-// 
-// function getFhirRateLimiter(authState: AuthState, logger?: Logger): FhirRateLimiter | undefined {
-//   if (!getConfig().rateLimitsEnabled) {
-//     return undefined;
-//   }
-// 
-//   const { userLimit, projectLimit } = getFhirQuotaConfig(authState);
-//   return authState.membership
-//     ? new FhirRateLimiter(getRateLimitRedis(), authState, userLimit, projectLimit, logger ?? globalLogger)
-//     : undefined;
-// }
-// 
-// function getResourceCap(authState: AuthState, logger?: Logger): ResourceCap | undefined {
-//   if (!getConfig().rateLimitsEnabled) {
-//     return undefined;
-//   }
-// 
-//   const projectLimit = authState.project?.systemSetting?.find((s) => s.name === 'resourceCap')?.valueInteger;
-//   return authState.membership && projectLimit
-//     ? new ResourceCap(getRateLimitRedis(), authState, projectLimit, logger ?? globalLogger)
-//     : undefined;
-// }
 
 type SuperAdminRequestContext = AuthenticatedRequestContext & {
   readonly repo: SuperAdminRepository;
