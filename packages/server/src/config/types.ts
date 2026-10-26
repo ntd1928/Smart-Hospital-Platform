@@ -316,7 +316,6 @@ export interface SubscriptionAutoDisableTrigger {
   timeWindowSeconds: number;
 }
 
-// FIXME: check null values
 export interface ArrayColumnPaddingConfig {
   /** Count of distinct padding elements to choose from for padding elements  */
   readonly m: number;
@@ -329,72 +328,6 @@ export interface ArrayColumnPaddingConfig {
   /** The postgres statistics target for the array column */
   readonly statisticsTarget: number;
 }
-
-// old implementation, keep for reference
-//    * Optional customizations to the server generated CapabilityStatement.
-//    */
-//   capabilityStatement?: MedplumCapabilityStatementConfig;
-// }
-// 
-// export interface MedplumCapabilityStatementConfig {
-//   /**
-//    * Partial CapabilityStatement merged over the server generated statement.
-//    * Top level fields replace the generated values wholesale, so setting `rest` here replaces the
-//    * generated `rest` entirely; prefer the filters below to restrict it.
-//    */
-//   overlay?: Record<string, unknown>;
-// 
-//   /**
-//    * Optional allowlist of advertised resource types. Cannot be combined with `excludeResourceTypes`.
-//    */
-//   includeResourceTypes?: string[];
-// 
-//   /**
-//    * Optional denylist of advertised resource types. Cannot be combined with `includeResourceTypes`.
-//    */
-//   excludeResourceTypes?: string[];
-// 
-//   /**
-//    * Optional advertised interactions, keyed by resource type.
-//    * The `*` key sets the default for resource types that are not listed explicitly.
-//    * An empty array advertises no interactions for that resource type.
-//    */
-//   interactions?: Record<string, string[]>;
-// 
-//   /**
-//    * Optional advertised system level interactions, such as `transaction` and `batch`.
-//    */
-//   systemInteractions?: string[];
-// 
-//   /**
-//    * Controls the advertised `supportedProfile` for each resource type.
-//    * - `true` or omitted: advertise the server generated profiles (US Core).
-//    * - `false`: omit `supportedProfile` entirely.
-//    * - object: per resource type override, keyed by resource type. Listed types replace the generated
-//    *   profiles (an empty array advertises none for that type); unlisted types keep the generated defaults.
-//    */
-//   supportedProfiles?: boolean | Record<string, string[]>;
-// }
-// 
-// export interface SubscriptionAutoDisableTrigger {
-//   /** Number of final failures (after all retries exhausted) required to auto-disable. */
-//   maxConsecutiveFailures: number;
-//   /** Time window in seconds for counting failures. */
-//   timeWindowSeconds: number;
-// }
-// 
-// export interface ArrayColumnPaddingConfig {
-//   /** Count of distinct padding elements to choose from for padding elements  */
-//   readonly m: number;
-//   /**
-//    * The lambda from the poisson distribution to achieve the desired padding
-//    * element frequency with the desired confidence. See {@link https://github.com/medplum/medplum/issues/7539}
-//    * or comments in `packages/server/src/fhir/token-column.ts` for in depth discussion.
-//    */
-//   readonly lambda: number;
-//   /** The postgres statistics target for the array column */
-//   readonly statisticsTarget: number;
-// }
 
 /**
  * The SSL configuration for the database.
@@ -437,67 +370,6 @@ export interface MedplumDatabaseConfig {
   disableConnectionConfiguration?: boolean;
 }
 
-// old implementation, keep for reference
-//   /** Number of final failures (after all retries exhausted) required to auto-disable. */
-//   maxConsecutiveFailures: number;
-//   /** Time window in seconds for counting failures. */
-//   timeWindowSeconds: number;
-// }
-// 
-// export interface ArrayColumnPaddingConfig {
-//   /** Count of distinct padding elements to choose from for padding elements  */
-//   readonly m: number;
-//   /**
-//    * The lambda from the poisson distribution to achieve the desired padding
-//    * element frequency with the desired confidence. See {@link https://github.com/medplum/medplum/issues/7539}
-//    * or comments in `packages/server/src/fhir/token-column.ts` for in depth discussion.
-//    */
-//   readonly lambda: number;
-//   /** The postgres statistics target for the array column */
-//   readonly statisticsTarget: number;
-// }
-// 
-// /**
-//  * The SSL configuration for the database.
-//  */
-// export interface MedplumDatabaseSslConfig {
-//   ca?: string;
-//   key?: string;
-//   cert?: string;
-//   rejectUnauthorized?: boolean;
-//   require?: boolean;
-// }
-// 
-// /**
-//  * Based on AWS Secrets Manager for databases.
-//  * See: https://docs.aws.amazon.com/secretsmanager/latest/userguide/secretsmanager-userguide.pdf
-//  */
-// export interface MedplumDatabaseConfig {
-//   host?: string;
-//   port?: number;
-//   dbname?: string;
-//   username?: string;
-//   password?: string;
-//   ssl?: MedplumDatabaseSslConfig;
-//   queryTimeout?: number;
-//   runMigrations?: boolean;
-//   /**
-//    * Prevent post-deploy migrations from being automatically run after server startup.
-//    * Setting this to `true` is not recommended except for advanced use cases.
-//    */
-//   disableRunPostDeployMigrations?: boolean;
-//   maxConnections?: number;
-//   /** Minimum number of clients the pool retains and _not_ destroy via idleTimeoutMs. Default is 0 */
-//   minConnections?: number;
-//   /** Maximum times a pool client can be used before being replaced. Active connection pruner. Default is Infinity */
-//   maxConnectionUses?: number;
-//   /** Duration a client must sit idle before being disconnected. Idle connection pruner. Default is 10,000ms */
-//   idleTimeoutMs?: number; // idle pruner
-//   /** Duration to wait before timing out when connecting a new client. Defaults to no timeout */
-//   connectionTimeoutMs?: number;
-//   disableConnectionConfiguration?: boolean;
-// }
-
 export interface MedplumRedisConfig {
   host?: string;
   port?: number;
@@ -507,7 +379,6 @@ export interface MedplumRedisConfig {
   tls?: Record<string, unknown>;
 }
 
-// FIXME: handle error case properly
 export interface MedplumSmtpConfig {
   host: string;
   port: number;
@@ -538,43 +409,6 @@ export interface MedplumBullmqConfig {
   removeOnComplete: KeepJobs;
   removeOnFail: KeepJobs;
 }
-
-// old implementation, keep for reference
-//   /** The logical database to use for Redis. See: https://redis.io/commands/select/. Default is `0`. */
-//   db?: number;
-//   tls?: Record<string, unknown>;
-// }
-// 
-// export interface MedplumSmtpConfig {
-//   host: string;
-//   port: number;
-//   username: string;
-//   password: string;
-//   /** Use TLS when connecting. If not specified, inferred from `port === 465`. */
-//   secure?: boolean;
-// }
-// 
-// export interface MedplumBullmqConfig {
-//   /**
-//    * Amount of jobs that a single worker is allowed to work on in parallel.
-//    * @see {@link https://docs.bullmq.io/guide/workers/concurrency}
-//    */
-//   concurrency?: number;
-//   /**
-//    * Maximum number of jobs processed simultaneously across all workers for a queue (cluster-wide).
-//    * Unlike `concurrency` (which is per-worker), this limit is enforced globally via Redis.
-//    * When omitted, any previously-set global concurrency limit is removed.
-//    * @see {@link https://docs.bullmq.io/guide/queues/global-concurrency}
-//    */
-//   globalConcurrency?: number;
-//   /**
-//    * Duration of the job lock in milliseconds while a worker is processing.
-//    * @see {@link https://docs.bullmq.io/guide/workers/stalled-jobs}
-//    */
-//   lockDuration?: number;
-//   removeOnComplete: KeepJobs;
-//   removeOnFail: KeepJobs;
-// }
 
 export interface MedplumExternalAuthConfig {
   readonly issuer: string;
@@ -621,7 +455,6 @@ export interface MedplumFissionConfig {
   readonly routerPort: number;
 }
 
-// TODO: add logging
 export interface MedplumShardConfig {
   /** Place new projects on this shard. Only one shard may set this; when none do, new projects go on the global shard. */
   isDefaultShard?: boolean;
