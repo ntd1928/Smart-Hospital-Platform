@@ -12,21 +12,6 @@ export const TableNameAbbreviations: Record<string, string | undefined> = {
   MedicinalProductUndesirableEffect: 'MPUE',
 };
 
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { QueryResult } from 'pg';
-// import type { PgQueryable, SqlFunctionDefinition } from '../fhir/sql';
-// import type { ColumnDefinition, IndexDefinition, IndexType } from './types';
-// import { IndexTypes } from './types';
-// 
-// export const TableNameAbbreviations: Record<string, string | undefined> = {
-//   MedicinalProductAuthorization: 'MPA',
-//   MedicinalProductContraindication: 'MPC',
-//   MedicinalProductPharmaceutical: 'MPP',
-//   MedicinalProductUndesirableEffect: 'MPUE',
-// };
-
 export const ColumnNameAbbreviations: Record<string, string | undefined> = {
   participatingOrganization: 'partOrg',
   primaryOrganization: 'primOrg',
@@ -86,51 +71,6 @@ export function splitIndexColumnNames(indexColumnNames: string): string[] {
   }
   return parts;
 }
-
-// old implementation, keep for reference
-// 
-// /**
-//  * When writing SQL statements to a file, adds an escaped backslash, i.e. \\, before single quotes in the expression.
-//  *
-//  * @example doubleEscapeSingleQuotes("to_tsvector('simple'::regconfig, value)") => "to_tsvector(\\'simple\\'::regconfig, value)"
-//  *
-//  * @param expression - A SQL expression that may include single quotes
-//  * @returns The expression with single quotes escaped
-//  */
-// export function doubleEscapeSingleQuotes(expression: string): string {
-//   return expression.replaceAll("'", String.raw`\'`);
-// }
-// 
-// /**
-//  * Generate a SQL expression that converts a column to a tsvector using the specified configuration.
-//  * @param config - the configuration to use
-//  * @param column - the column to convert
-//  * @returns The SQL expression
-//  */
-// export function tsVectorExpression(config: 'simple' | 'english', column: string): string {
-//   return `to_tsvector('${config}'::regconfig, ${escapeMixedCaseIdentifier(column)})`;
-// }
-// 
-// /**
-//  * Splits a string on leading single underscores.
-//  * e.g. 'col1__col2___col3' => ['col1', '_col2', '__col3']
-//  * @param indexColumnNames - The string to split
-//  * @returns The split string
-//  */
-// export function splitIndexColumnNames(indexColumnNames: string): string[] {
-//   const parts = indexColumnNames.split('_');
-//   let i = parts.length - 1;
-//   while (i >= 0) {
-//     const part = parts[i];
-//     if (part === '') {
-//       parts[i + 1] = '_' + parts[i + 1];
-//       parts.splice(i, 1);
-//       i++;
-//     }
-//     i--;
-//   }
-//   return parts;
-// }
 
 type Token = {
   type: 'COMMA' | 'LPAREN' | 'RPAREN' | 'TEXT';
@@ -215,7 +155,6 @@ export function parseIndexColumns(expression: string): string[] {
   return parseIndexExpression(tokenizeIndexExpression(expression));
 }
 
-// TODO: add logging
 /**
  * Converts Unicode characters to their escaped representation
  * - ASCII control chars (0x00-0x1F) and DEL (0x7F) use \x format
@@ -246,7 +185,6 @@ export function escapeUnicode(str: string): string {
   });
 }
 
-// TODO: validate input
 export function normalizeColumnType(colType: string): string {
   return colType.toLocaleUpperCase().replace('TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ').trim();
 }
@@ -288,70 +226,6 @@ export async function getColumns(
     defaultValue: row.default_value,
   }));
 }
-
-// old implementation, keep for reference
-//   return str.replaceAll(/[\x01-\x1F\x7F-\uFFFF]/g, (char) => {
-//     const code = char.codePointAt(0);
-//     if (code === undefined) {
-//       return char;
-//     }
-// 
-//     // tab, carriage return, line feed are okay
-//     if (code === 0x09 || code === 0x0a || code === 0x0d) {
-//       return char;
-//     }
-// 
-//     // For ASCII control characters (0x00-0x1F) and DEL (0x7F), use \x format
-//     if (code < 0x20 || code === 0x7f) {
-//       return String.raw`\x${code.toString(16).padStart(2, '0')}`;
-//     }
-// 
-//     // For other Unicode characters, use \u format
-//     return String.raw`\u${code.toString(16).padStart(4, '0')}`;
-//   });
-// }
-// 
-// export function normalizeColumnType(colType: string): string {
-//   return colType.toLocaleUpperCase().replace('TIMESTAMP WITH TIME ZONE', 'TIMESTAMPTZ').trim();
-// }
-// 
-// export async function getColumns(
-//   db: PgQueryable,
-//   tableName: string
-// ): Promise<(ColumnDefinition & { primaryKey: boolean; notNull: boolean })[]> {
-//   // https://stackoverflow.com/questions/8146448/get-the-default-values-of-table-columns-in-postgres
-//   const rs = await db.query(
-//     `
-//     SELECT
-//       attname,
-//       attnotnull,
-//       format_type(atttypid, atttypmod) AS data_type,
-//       COALESCE((SELECT indisprimary from pg_index where indrelid = attrelid AND attnum = any(indkey) and indisprimary = true), FALSE) AS primary_key,
-//       pg_get_expr(d.adbin, d.adrelid) AS default_value
-//     FROM
-//       pg_attribute
-//       JOIN pg_class ON pg_class.oid = attrelid
-//       JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace
-//       LEFT JOIN pg_catalog.pg_attrdef d ON (pg_attribute.attrelid, pg_attribute.attnum) = (d.adrelid, d.adnum)
-//     WHERE
-//       pg_namespace.nspname = 'public'
-//       AND pg_class.relname = $1
-//       AND attnum > 0
-//       AND NOT attisdropped
-//     ORDER BY
-//       attnum
-//   `,
-//     [tableName]
-//   );
-// 
-//   return rs.rows.map((row) => ({
-//     name: row.attname,
-//     type: normalizeColumnType(row.data_type.toUpperCase()),
-//     primaryKey: Boolean(row.primary_key),
-//     notNull: row.attnotnull,
-//     defaultValue: row.default_value,
-//   }));
-// }
 
 export async function getFunctionDefinition(db: PgQueryable, name: string): Promise<SqlFunctionDefinition | undefined> {
   let result: QueryResult<{ pg_get_functiondef: string }>;
