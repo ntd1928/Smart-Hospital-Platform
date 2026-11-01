@@ -105,7 +105,6 @@ async function validateCronReferences(repo: Repository, cron: Cron): Promise<voi
   }
 }
 
-// FIXME: check null values
 export async function validateRepositoryResourceStrictly(repo: Repository, resource: Resource): Promise<void> {
   const logger = getLogger();
   const start = process.hrtime.bigint();
@@ -151,64 +150,6 @@ export async function validateRepositoryResourceStrictly(repo: Repository, resou
   }
 }
 
-// old implementation, keep for reference
-// 
-//   // readReferences resolves both in one pass, and reports only a reference the author cannot reach
-//   // as an Error: any other read failure propagates, rather than being blamed on the Cron.
-//   const results = await repo.readReferences(checks.map((check) => check.reference));
-//   for (let i = 0; i < results.length; i++) {
-//     if (!isResource(results[i])) {
-//       const { reference, path } = checks[i];
-//       throw new OperationOutcomeError(badRequest(`Cannot resolve '${reference.reference}'`, path));
-//     }
-//   }
-// }
-// 
-// export async function validateRepositoryResourceStrictly(repo: Repository, resource: Resource): Promise<void> {
-//   const logger = getLogger();
-//   const start = process.hrtime.bigint();
-//   const context = repo.getConfig();
-// 
-//   // Prepare validator options
-//   let options: ValidatorOptions | undefined;
-//   if (context.validateTerminology) {
-//     const tokens = Object.create(null);
-//     options = { ...options, collect: { tokens } };
-//   }
-// 
-//   // Validate resource against base FHIR spec
-//   const issues = validateResource(resource, { ...options, base64BinaryMaxBytes: getConfig().base64BinaryMaxBytes });
-// 
-//   for (const issue of issues) {
-//     logger.warn(`Validator warning: ${issue.details?.text}`, { project: context.projects?.[0]?.id, issue });
-//   }
-// 
-//   // Validate profiles after verifying compliance with base spec
-//   const profileUrls = resource.meta?.profile;
-//   if (profileUrls) {
-//     await validateProfiles(repo, resource, profileUrls, options);
-//   }
-// 
-//   // (Optionally) check any required terminology bindings found
-//   if (context.validateTerminology && options?.collect?.tokens) {
-//     await validateTerminology(repo, options.collect.tokens, issues);
-//     if (issues.some((iss) => iss.severity === 'error')) {
-//       throw new OperationOutcomeError({ resourceType: 'OperationOutcome', issue: issues });
-//     }
-//   }
-// 
-//   // Track latency for successful validation
-//   const durationMs = Number(process.hrtime.bigint() - start) / 1e6; // Convert nanoseconds to milliseconds
-//   recordHistogramValue('medplum.server.validationDurationMs', durationMs, { options: { unit: 'ms' } });
-//   if (durationMs > 10) {
-//     logger.debug('High validator latency', {
-//       resourceType: resource.resourceType,
-//       id: resource.id,
-//       durationMs,
-//     });
-//   }
-// }
-
 async function validateProfiles(
   repo: Repository,
   resource: Resource,
@@ -239,7 +180,6 @@ async function validateProfiles(
   }
 }
 
-// TODO: validate input
 async function validateTerminology(
   repo: Repository,
   tokens: Record<string, TypedValueWithPath[]>,
@@ -292,79 +232,6 @@ async function validateTerminology(
     }
   }
 }
-
-// FIXME: check null values
-// old implementation, keep for reference
-//       logger.warn('Unknown profile referenced', {
-//         resource: `${resource.resourceType}/${resource.id}`,
-//         url,
-//       });
-//       continue;
-//     }
-// 
-//     const validateStart = process.hrtime.bigint();
-//     validateResource(resource, { ...options, profile });
-//     const validateTime = Number(process.hrtime.bigint() - validateStart);
-//     logger.debug('Profile loaded', {
-//       url,
-//       loadTime,
-//       validateTime,
-//     });
-//   }
-// }
-// 
-// async function validateTerminology(
-//   repo: Repository,
-//   tokens: Record<string, TypedValueWithPath[]>,
-//   issues: OperationOutcomeIssue[]
-// ): Promise<void> {
-//   for (const [url, values] of Object.entries(tokens)) {
-//     const valueSet = await findTerminologyResource<ValueSet>(repo, 'ValueSet', url);
-// 
-//     const resultCache: Record<string, boolean | undefined> = Object.create(null);
-//     for (const value of values) {
-//       let codings: Coding[] | undefined;
-//       switch (value.type) {
-//         case 'CodeableConcept':
-//           codings = (value.value as CodeableConcept).coding;
-//           break;
-//         case 'Coding':
-//           codings = [value.value as Coding];
-//           break;
-//         default: {
-//           const cachedResult = resultCache[`${value.type}|${value.value}`];
-//           if (cachedResult === false) {
-//             issues.push({
-//               severity: 'error',
-//               code: 'value',
-//               details: { text: `Value ${JSON.stringify(value.value)} did not satisfy terminology binding ${url}` },
-//               expression: [value.path],
-//             });
-//           }
-//           if (cachedResult !== undefined) {
-//             continue;
-//           }
-//           codings = [{ code: value.value as string }];
-//           break;
-//         }
-//       }
-//       if (!codings?.length) {
-//         continue;
-//       }
-// 
-//       const matchedCoding = await validateCodingInValueSet(repo, valueSet, codings);
-//       resultCache[`${value.type}|${value.value}`] = Boolean(matchedCoding);
-//       if (!matchedCoding) {
-//         issues.push({
-//           severity: 'error',
-//           code: 'value',
-//           details: { text: `Value ${JSON.stringify(value.value)} did not satisfy terminology binding ${url}` },
-//           expression: [value.path],
-//         });
-//       }
-//     }
-//   }
-// }
 
 async function loadProfile(repo: Repository, url: string): Promise<StructureDefinition | undefined> {
   const context = repo.getConfig();
