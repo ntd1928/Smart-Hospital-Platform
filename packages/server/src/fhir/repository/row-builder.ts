@@ -59,7 +59,6 @@ export function parseHistoryContent(content: string | null | undefined): Resourc
   return content ? (JSON.parse(content) as Resource) : ({ meta: { deleted: true } } as Resource);
 }
 
-// FIXME: check null values
 export function buildDeleteHistoryContent(resource: Resource, options: DeleteHistoryContentOptions): string {
   const meta: Meta = {
     versionId: options.versionId,
@@ -78,7 +77,6 @@ export function buildDeleteHistoryContent(resource: Resource, options: DeleteHis
   });
 }
 
-// TODO: refactor this later
 export function buildExpungedHistoryContent(
   resourceType: string,
   id: string,
@@ -168,64 +166,6 @@ export function buildResourceRow(resource: Resource, version: number): Record<st
 
   return row;
 }
-
-// old implementation, keep for reference
-//   const resourceType = resource.resourceType;
-//   const id = resource.id;
-//   const columns = {
-//     id,
-//     lastUpdated,
-//     deleted: true,
-//     projectId: resource.meta?.project ?? systemResourceProjectId,
-//     content,
-//     __version: -1,
-//   };
-// 
-//   for (const searchParam of getStandardAndDerivedSearchParameters(resourceType)) {
-//     buildColumn({ resourceType } as Resource, columns, searchParam);
-//   }
-// 
-//   return columns;
-// }
-// export function buildResourceRow(resource: Resource, version: number): Record<string, any> {
-//   const resourceType = resource.resourceType;
-//   const meta = resource.meta as Meta;
-//   const content = stringify(resource);
-// 
-//   const row: Record<string, any> = {
-//     id: resource.id,
-//     lastUpdated: meta.lastUpdated,
-//     deleted: false,
-//     projectId: meta.project ?? systemResourceProjectId,
-//     content,
-//     __version: version,
-//   };
-// 
-//   const searchParams = getStandardAndDerivedSearchParameters(resourceType);
-//   if (searchParams.length > 0) {
-//     const startTime = process.hrtime.bigint();
-//     try {
-//       for (const searchParam of searchParams) {
-//         buildColumn(resource, row, searchParam);
-//       }
-//     } catch (err) {
-//       getLogger().error('Error building row for resource', {
-//         resource: `${resourceType}/${resource.id}`,
-//         err,
-//       });
-//       throw err;
-//     }
-//     recordHistogramValue(
-//       'medplum.server.indexingDurationMs',
-//       Number(process.hrtime.bigint() - startTime) / 1e6, // High resolution time, converted from ns to ms
-//       {
-//         options: { unit: 'ms' },
-//       }
-//     );
-//   }
-// 
-//   return row;
-// }
 
 /**
  * Builds the columns to write for a given resource and search parameter.
@@ -401,75 +341,6 @@ export function compareColumnValues(a: ColumnValue, b: ColumnValue): number {
   }
   return String(a).localeCompare(String(b));
 }
-
-// old implementation, keep for reference
-// 
-//   if (searchParam.type === 'number') {
-//     // Future work: write the whole range to the DB after migrating all "number" search parameters to use a range.
-//     return flatMapFilter(convertToSearchableNumbers(typedValues), ([low, high]) => low ?? high);
-//   }
-// 
-//   if (searchParam.type === 'quantity') {
-//     // Future work: write the whole range to the DB after migrating all "quantity" search parameters to use a range.
-//     return flatMapFilter(convertToSearchableQuantities(typedValues), (q) => q.value);
-//   }
-// 
-//   if (searchParam.type === 'reference') {
-//     return flatMapFilter(convertToSearchableReferences(typedValues), truncateTextColumn);
-//   }
-// 
-//   if (searchParam.type === 'token') {
-//     return flatMapFilter(convertToSearchableTokens(typedValues), (t) => truncateTextColumn(t.value));
-//   }
-// 
-//   if (searchParam.type === 'string') {
-//     return flatMapFilter(convertToSearchableStrings(typedValues), truncateTextColumn);
-//   }
-// 
-//   if (searchParam.type === 'uri') {
-//     return flatMapFilter(convertToSearchableUris(typedValues), truncateTextColumn);
-//   }
-// 
-//   if (searchParam.type === 'special' || searchParam.type === 'composite') {
-//     // Special and composite search parameters are not supported in the database.
-//     return [];
-//   }
-// 
-//   throw new Error('Unrecognized search parameter type: ' + searchParam.type);
-// }
-// 
-// /**
-//  * Builds the column value for a "date" search parameter.
-//  * This is currently in trial mode. The intention is for this to replace all "date" and "date/time" search parameters.
-//  * @param value - The FHIRPath result value.
-//  * @returns The period column string value.
-//  */
-// function buildPeriodColumn(value: any): string | undefined {
-//   const period = toPeriod(value);
-//   if (period) {
-//     return periodToRangeString(period);
-//   }
-//   return undefined;
-// }
-// 
-// export function compareColumnValues(a: ColumnValue, b: ColumnValue): number {
-//   if ((a ?? null) === (b ?? null)) {
-//     return 0;
-//   }
-//   if (a === null || a === undefined) {
-//     return 1;
-//   }
-//   if (b === null || b === undefined) {
-//     return -1;
-//   }
-//   if (typeof a === 'number' && typeof b === 'number') {
-//     return a - b;
-//   }
-//   if (typeof a === 'boolean' && typeof b === 'boolean') {
-//     return Number(a) - Number(b);
-//   }
-//   return String(a).localeCompare(String(b));
-// }
 
 function getArrayPaddingConfig(
   searchParam: SearchParameter,
