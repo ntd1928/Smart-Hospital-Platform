@@ -127,65 +127,6 @@ export async function dropInvalidIndexConcurrently(
   await query(client, results, `DROP INDEX CONCURRENTLY IF EXISTS ${qualifiedIndexName}`);
 }
 
-// old implementation, keep for reference
-//     is_replica_identity: boolean;
-//     is_constraint_backed: boolean;
-//     is_partitioned: boolean;
-//     is_partition: boolean;
-//     build_in_progress: boolean;
-//   }>(
-//     `SELECT
-//       i.indisvalid AS is_valid,
-//       i.indisprimary AS is_primary,
-//       i.indisreplident AS is_replica_identity,
-//       EXISTS (SELECT 1 FROM pg_constraint constraint_def WHERE constraint_def.conindid = index_class.oid)
-//         AS is_constraint_backed,
-//       index_class.relkind = 'I' AS is_partitioned,
-//       index_class.relispartition AS is_partition,
-//       EXISTS (SELECT 1 FROM pg_stat_progress_create_index progress WHERE progress.relid = i.indrelid)
-//         AS build_in_progress
-//     FROM pg_index i
-//     JOIN pg_class index_class ON index_class.oid = i.indexrelid
-//     JOIN pg_namespace index_namespace ON index_namespace.oid = index_class.relnamespace
-//     WHERE index_namespace.nspname = $1 AND index_class.relname = $2`,
-//     [schemaName, indexName]
-//   );
-// 
-//   if (indexResult.rows.length === 0) {
-//     results.push({
-//       name: `DROP INDEX CONCURRENTLY IF EXISTS ${qualifiedIndexName}`,
-//       durationMs: 0,
-//       skipped: 'Index does not exist',
-//     });
-//     return;
-//   }
-// 
-//   const index = indexResult.rows[0];
-//   if (index.build_in_progress) {
-//     throw new Error(`Cannot drop index ${qualifiedIndexName} while an index build is active on its table`);
-//   }
-//   if (index.is_valid) {
-//     throw new Error(`Cannot drop valid index ${qualifiedIndexName}`);
-//   }
-//   if (index.is_primary) {
-//     throw new Error(`Cannot drop primary index ${qualifiedIndexName}`);
-//   }
-//   if (index.is_replica_identity) {
-//     throw new Error(`Cannot drop replica identity index ${qualifiedIndexName}`);
-//   }
-//   if (index.is_constraint_backed) {
-//     throw new Error(`Cannot drop constraint-backed index ${qualifiedIndexName}`);
-//   }
-//   if (index.is_partitioned) {
-//     throw new Error(`Cannot concurrently drop partitioned index ${qualifiedIndexName}`);
-//   }
-//   if (index.is_partition) {
-//     throw new Error(`Cannot drop index partition ${qualifiedIndexName}`);
-//   }
-// 
-//   await query(client, results, `DROP INDEX CONCURRENTLY IF EXISTS ${qualifiedIndexName}`);
-// }
-
 /**
  * Creates an index if it does not exist. If the index exists but is invalid, it will be dropped and recreated.
  * If the index exists and is valid, no action will be taken. This function is useful to recover from
@@ -304,73 +245,6 @@ export async function nonBlockingAddCheckConstraint(
   );
 }
 
-// TODO: add logging
-// old implementation, keep for reference
-// }
-// 
-// export async function analyzeTable(
-//   client: PoolClient,
-//   actions: MigrationActionResult[],
-//   tableName: string
-// ): Promise<void> {
-//   const start = Date.now();
-//   const analyzeQuery = `ANALYZE ${escapeIdentifier(tableName)}`;
-//   await client.query(analyzeQuery);
-//   const durationMs = Date.now() - start;
-//   globalLogger.debug('Analyzed table', { shardId: getConnectionShardId(client), tableName, durationMs });
-//   actions.push({ name: analyzeQuery, durationMs });
-// }
-// 
-// /**
-//  * Adds a constraint to a table without blocking concurrent updates.
-//  * See {@link https://www.postgresql.org/docs/16/sql-altertable.html#SQL-ALTERTABLE-NOTES} for details.
-//  *
-//  * @param client - A checked-out database client.
-//  * @param actions - The list of action results to push operations performed.
-//  * @param tableName - The name of the table to add the constraint to.
-//  * @param constraintName - The name of the constraint to add.
-//  * @param constraintExpression - The expression for the constraint.
-//  */
-// export async function nonBlockingAddCheckConstraint(
-//   client: PoolClient,
-//   actions: MigrationActionResult[],
-//   tableName: string,
-//   constraintName: string,
-//   constraintExpression: string
-// ): Promise<void> {
-//   /*
-//   Scanning a large table to verify a new foreign key or check constraint can take a long time, and other updates to
-//   the table are locked out until the ALTER TABLE ADD CONSTRAINT command is committed. The main purpose of the
-//   NOT VALID constraint option is to reduce the impact of adding a constraint on concurrent updates. With NOT VALID,
-//   the ADD CONSTRAINT command does not scan the table and can be committed immediately. After that, a VALIDATE CONSTRAINT
-//   command can be issued to verify that existing rows satisfy the constraint. The validation step does not need to lock
-//   out concurrent updates, since it knows that other transactions will be enforcing the constraint for rows that they
-//   insert or update; only pre-existing rows need to be checked. Hence, validation acquires only a SHARE UPDATE EXCLUSIVE
-//   lock on the table being altered. (If the constraint is a foreign key then a ROW SHARE lock is also required on the
-//   table referenced by the constraint.) In addition to improving concurrency, it can be useful to use NOT VALID and
-//   VALIDATE CONSTRAINT in cases where the table is known to contain pre-existing violations. Once the constraint is in
-//   place, no new violations can be inserted, and the existing problems can be corrected at leisure until
-//   VALIDATE CONSTRAINT finally succeeds.
-//   */
-// 
-//   const existing = await getExistingConstraint(client, tableName, constraintName);
-// 
-//   if (!existing) {
-//     // add constraint with NOT VALID to avoid a blocking full table scan
-//     await addCheckConstraint(client, actions, tableName, constraintName, constraintExpression, true);
-//   } else if (existing.valid) {
-//     // constraint is already valid, so nothing to do
-//     return;
-//   }
-// 
-//   // validate constraint; does not block updates to the table
-//   await query(
-//     client,
-//     actions,
-//     `ALTER TABLE ${escapeIdentifier(tableName)} VALIDATE CONSTRAINT ${escapeIdentifier(constraintName)}`
-//   );
-// }
-
 async function getExistingConstraint(
   client: PoolClient,
   tableName: string,
@@ -380,7 +254,6 @@ async function getExistingConstraint(
   return constraints.find((c) => c.name === constraintName);
 }
 
-// FIXME: check null values
 /**
  * Non-blocking alter column NOT NULL utilizing a temporary table constraint. Throws if any rows contain NULL values.
  * See {@link https://www.postgresql.org/docs/16/sql-altertable.html#SQL-ALTERTABLE-NOTES} for details.
@@ -443,7 +316,6 @@ export async function nonBlockingAlterColumnNotNull(
   );
 }
 
-// FIXME: handle error case properly
 export function getCheckConstraintQuery(
   tableName: string,
   constraintName: string,
