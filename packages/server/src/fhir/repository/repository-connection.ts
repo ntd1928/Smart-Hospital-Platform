@@ -31,7 +31,6 @@ const transactionIsolationLevelPriority: Record<TransactionIsolationLevel, numbe
   SERIALIZABLE: 2,
 };
 
-// TODO: validate input
 export interface StatementTimeoutOptions extends RepositoryAccessOptions {
   timeoutMs: number;
   mode?: DatabaseMode;
@@ -67,67 +66,6 @@ type SavepointScope = ConnectionScope & {
   postCommitCallbacks: (() => Promise<void>)[];
 };
 
-// FIXME: handle error case properly
-// old implementation, keep for reference
-// import { getLogger } from '../../logger';
-// import { normalizeShardId } from '../sharding';
-// import type { PgQueryable, TransactionIsolationLevel } from '../sql';
-// import { isPoolClient, isRetryableTransactionError, normalizeDatabaseError } from '../sql';
-// import type {
-//   ExecuteSqlOptions,
-//   RepositoryAccessLayer,
-//   RepositoryAccessOperation,
-//   RepositoryAccessOptions,
-//   ResourceTypeInput,
-//   TransactionSqlOptions,
-// } from './access-tracker';
-// import { RepositoryAccessTracker } from './access-tracker';
-// import type { TransactionIdleStatus, TransactionIdleTrackerOptions } from './transaction-idle-tracker';
-// import { TransactionIdleTracker } from './transaction-idle-tracker';
-// 
-// const defaultTransactionAttempts = 3;
-// const defaultExpBackoffBaseDelayMs = 50;
-// const transactionIsolationLevelPriority: Record<TransactionIsolationLevel, number> = {
-//   'READ COMMITTED': 0,
-//   'REPEATABLE READ': 1,
-//   SERIALIZABLE: 2,
-// };
-// 
-// export interface StatementTimeoutOptions extends RepositoryAccessOptions {
-//   timeoutMs: number;
-//   mode?: DatabaseMode;
-// }
-// 
-// /**
-//  * An opaque object representing a scope or token to be presented to a RepositoryConnection
-//  * to perform database operations. Must be obtained from the same RepositoryConnection instance
-//  * and be valid based on the state-machine described in {@link RepositoryConnection.withTransaction}.
-//  */
-// 
-// export type ConnectionScope = { readonly __brand: 'scope' };
-// 
-// type RootScope = ConnectionScope & {
-//   readonly kind: 'root';
-//   readonly parent?: never;
-//   readonly state: 'active';
-// };
-// type TransactionScope = ConnectionScope & {
-//   readonly kind: 'transaction';
-//   readonly parent: Scope;
-//   /** See {@link RepositoryConnection.withTransaction} for the state machine and what each state means. */
-//   state: 'active' | 'committing' | 'post-commit' | 'ended';
-//   preCommitCallbacks: (() => Promise<void>)[];
-//   postCommitCallbacks: (() => Promise<void>)[];
-// };
-// type SavepointScope = ConnectionScope & {
-//   readonly kind: 'savepoint';
-//   readonly parent: Scope;
-//   /** See {@link RepositoryConnection.withTransaction} for the state machine and what each state means. */
-//   state: 'active' | 'released' | 'ended';
-//   preCommitCallbacks: (() => Promise<void>)[];
-//   postCommitCallbacks: (() => Promise<void>)[];
-// };
-
 /** For internal use within the RepositoryConnection class. */
 type Scope = RootScope | TransactionScope | SavepointScope;
 
@@ -142,45 +80,6 @@ function createScope(kind: 'transaction' | 'savepoint', parent: Scope): Transact
   };
 }
 
-// old implementation, keep for reference
-// export type ConnectionScope = { readonly __brand: 'scope' };
-// 
-// type RootScope = ConnectionScope & {
-//   readonly kind: 'root';
-//   readonly parent?: never;
-//   readonly state: 'active';
-// };
-// type TransactionScope = ConnectionScope & {
-//   readonly kind: 'transaction';
-//   readonly parent: Scope;
-//   /** See {@link RepositoryConnection.withTransaction} for the state machine and what each state means. */
-//   state: 'active' | 'committing' | 'post-commit' | 'ended';
-//   preCommitCallbacks: (() => Promise<void>)[];
-//   postCommitCallbacks: (() => Promise<void>)[];
-// };
-// type SavepointScope = ConnectionScope & {
-//   readonly kind: 'savepoint';
-//   readonly parent: Scope;
-//   /** See {@link RepositoryConnection.withTransaction} for the state machine and what each state means. */
-//   state: 'active' | 'released' | 'ended';
-//   preCommitCallbacks: (() => Promise<void>)[];
-//   postCommitCallbacks: (() => Promise<void>)[];
-// };
-// 
-// /** For internal use within the RepositoryConnection class. */
-// type Scope = RootScope | TransactionScope | SavepointScope;
-// 
-// function createScope(kind: 'transaction' | 'savepoint', parent: Scope): TransactionScope | SavepointScope {
-//   return {
-//     __brand: 'scope',
-//     state: 'active',
-//     kind,
-//     parent,
-//     preCommitCallbacks: [],
-//     postCommitCallbacks: [],
-//   };
-// }
-
 function validateScope(scope: unknown): Scope {
   if (typeof scope === 'object' && scope !== null && '__brand' in scope && scope.__brand === 'scope') {
     return scope as unknown as Scope;
@@ -188,7 +87,6 @@ function validateScope(scope: unknown): Scope {
   throw new Error('Invalid scope');
 }
 
-// FIXME: handle error case properly
 /**
  * Shared database-session state for one or more Repository facades.
  *
