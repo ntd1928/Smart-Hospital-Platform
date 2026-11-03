@@ -27,118 +27,14 @@ export interface RepositoryAccessOptions {
   readonly source?: string;
 }
 
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// 
-// import { EMPTY } from '@medplum/core';
-// import type { TransactionOptions } from '@medplum/fhir-router';
-// import type { ResourceType } from '@medplum/fhirtypes';
-// import { DatabaseMode } from '../../database';
-// import { getLogger } from '../../logger';
-// import { globalShardResourceTypes } from '../sharding';
-// import type { TransactionIsolationLevel } from '../sql';
-// 
-// /**
-//  * Which store an access goes to. Both are shard-scoped: the resource cache is keyed per resource and
-//  * will be partitioned alongside the databases, so a cache access that spans shards is a routing event
-//  * for the same reason a SQL one is.
-//  */
-// export type RepositoryAccessLayer = 'sql' | 'cache';
-// 
-// export type RepositoryAccessOperation = 'read' | 'write' | 'transaction' | 'configuration';
-// 
-// export type ResourceTypeInput = ResourceType | readonly ResourceType[] | ReadonlySet<ResourceType>;
-// 
-// export interface RepositoryAccessOptions {
-//   /** The resource types involved in the operation */
-//   readonly resourceTypes: ResourceTypeInput;
-//   /** Short label identifying the call site (e.g. `repo.readResourceFromDatabase`) */
-//   readonly source?: string;
-// }
-
 export interface ExecuteSqlOptions extends RepositoryAccessOptions {
   readonly operation: RepositoryAccessOperation;
   readonly mode: DatabaseMode;
 }
 
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// 
-// import { EMPTY } from '@medplum/core';
-// import type { TransactionOptions } from '@medplum/fhir-router';
-// import type { ResourceType } from '@medplum/fhirtypes';
-// import { DatabaseMode } from '../../database';
-// import { getLogger } from '../../logger';
-// import { globalShardResourceTypes } from '../sharding';
-// import type { TransactionIsolationLevel } from '../sql';
-// 
-// /**
-//  * Which store an access goes to. Both are shard-scoped: the resource cache is keyed per resource and
-//  * will be partitioned alongside the databases, so a cache access that spans shards is a routing event
-//  * for the same reason a SQL one is.
-//  */
-// export type RepositoryAccessLayer = 'sql' | 'cache';
-// 
-// export type RepositoryAccessOperation = 'read' | 'write' | 'transaction' | 'configuration';
-// 
-// export type ResourceTypeInput = ResourceType | readonly ResourceType[] | ReadonlySet<ResourceType>;
-// 
-// export interface RepositoryAccessOptions {
-//   /** The resource types involved in the operation */
-//   readonly resourceTypes: ResourceTypeInput;
-//   /** Short label identifying the call site (e.g. `repo.readResourceFromDatabase`) */
-//   readonly source?: string;
-// }
-// 
-// export interface ExecuteSqlOptions extends RepositoryAccessOptions {
-//   readonly operation: RepositoryAccessOperation;
-//   readonly mode: DatabaseMode;
-// }
-
 export interface TransactionSqlOptions extends RepositoryAccessOptions, TransactionOptions {
   readonly isolationLevel?: TransactionIsolationLevel;
 }
-
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// 
-// import { EMPTY } from '@medplum/core';
-// import type { TransactionOptions } from '@medplum/fhir-router';
-// import type { ResourceType } from '@medplum/fhirtypes';
-// import { DatabaseMode } from '../../database';
-// import { getLogger } from '../../logger';
-// import { globalShardResourceTypes } from '../sharding';
-// import type { TransactionIsolationLevel } from '../sql';
-// 
-// /**
-//  * Which store an access goes to. Both are shard-scoped: the resource cache is keyed per resource and
-//  * will be partitioned alongside the databases, so a cache access that spans shards is a routing event
-//  * for the same reason a SQL one is.
-//  */
-// export type RepositoryAccessLayer = 'sql' | 'cache';
-// 
-// export type RepositoryAccessOperation = 'read' | 'write' | 'transaction' | 'configuration';
-// 
-// export type ResourceTypeInput = ResourceType | readonly ResourceType[] | ReadonlySet<ResourceType>;
-// 
-// export interface RepositoryAccessOptions {
-//   /** The resource types involved in the operation */
-//   readonly resourceTypes: ResourceTypeInput;
-//   /** Short label identifying the call site (e.g. `repo.readResourceFromDatabase`) */
-//   readonly source?: string;
-// }
-// 
-// export interface ExecuteSqlOptions extends RepositoryAccessOptions {
-//   readonly operation: RepositoryAccessOperation;
-//   readonly mode: DatabaseMode;
-// }
-// 
-// export interface TransactionSqlOptions extends RepositoryAccessOptions, TransactionOptions {
-//   readonly isolationLevel?: TransactionIsolationLevel;
-// }
 
 /**
  * Everything a transaction touched. Savepoints share the outermost transaction since they
@@ -157,7 +53,6 @@ type TransactionAccessRollup = {
   sources: Set<string>;
 };
 
-// TODO: refactor this later
 export type TransactionAccessStatus = 'committed' | 'rolled_back';
 
 /**
@@ -301,50 +196,6 @@ export class RepositoryAccessTracker {
   }
 }
 
-// TODO: validate input
-// old implementation, keep for reference
-//     }
-// 
-//     if (global && project) {
-//       getLogger().info('[RepoSplit] Mixed resource access', {
-//         scope: 'statement',
-//         layer,
-//         operation,
-//         source,
-//         inTransaction: this.rollup !== undefined,
-//         globalResourceTypes: global,
-//         projectResourceTypes: project,
-//       });
-//     }
-// 
-//     const rollup = this.rollup;
-//     if (!rollup) {
-//       return;
-//     }
-// 
-//     if (operation === 'read') {
-//       if (layer === 'sql') {
-//         rollup.sqlReadCount++;
-//       } else {
-//         rollup.cacheReadCount++;
-//       }
-//       addAll(rollup.readResourceTypes, all);
-//     } else if (operation === 'write') {
-//       if (layer === 'sql') {
-//         rollup.sqlWriteCount++;
-//       } else {
-//         rollup.cacheWriteCount++;
-//       }
-//       addAll(rollup.writeResourceTypes, all);
-//     }
-//     addAll(rollup.globalResourceTypes, global);
-//     addAll(rollup.projectResourceTypes, project);
-//     if (source) {
-//       rollup.sources.add(source);
-//     }
-//   }
-// }
-
 function addAll(target: Set<ResourceType>, values: Iterable<ResourceType> | undefined): void {
   for (const value of values ?? EMPTY) {
     target.add(value);
@@ -360,4 +211,84 @@ export function normalizeResourceTypes(input: ResourceTypeInput): ReadonlySet<Re
   return typeof input === 'string' ? new Set([input]) : new Set(input);
 }
 
-// TODO: implement remaining handlers
+/**
+ * Factory helpers for the {@link ExecuteSqlOptions} passed to `Repository.getDatabaseClient` /
+ * `Repository.executeSql`. Each helper records the resource types and intent of an access so the
+ * shard-boundary tracking sees it.
+ */
+export const repoAccess = {
+  /**
+   * Use when reading resources (read-by-id, history, search, count, etc.).
+   * Pass the resource type(s) the query selects from so the access is attributed correctly.
+   * Defaults to DatabaseMode.READER which can be overridden as needed, which should be rare.
+   * @param resourceTypes - The resource type(s) the query reads.
+   * @param options - Optional overrides.
+   * @param options.mode - The database mode to use (default: DatabaseMode.READER).
+   * @param options.source - Short label identifying the call site (e.g. `repo.readResource`).
+   * @returns Options describing the read access.
+   */
+  sqlRead: (
+    resourceTypes: ResourceTypeInput,
+    options?: { mode?: DatabaseMode; source?: string }
+  ): ExecuteSqlOptions => {
+    return {
+      mode: options?.mode ?? DatabaseMode.READER,
+      operation: 'read',
+      resourceTypes,
+      source: options?.source,
+    };
+  },
+
+  /**
+   * Use when writing resources (INSERT/UPDATE/DELETE on a resource and its
+   * history/lookup tables). Always uses DatabaseMode.WRITER.
+   * @param resourceTypes - The resource type(s) the query writes.
+   * @param options - Optional overrides.
+   * @param options.source - Short label identifying the call site (e.g. `repo.updateResource`).
+   * @returns Options describing the write access.
+   */
+  sqlWrite: (resourceTypes: ResourceTypeInput, options?: { source?: string }): ExecuteSqlOptions => {
+    return {
+      mode: DatabaseMode.WRITER,
+      operation: 'write',
+      resourceTypes,
+      source: options?.source,
+    };
+  },
+
+  /**
+   * Use when acquiring a READER client only to issue session/transaction configuration — e.g.
+   * `SET statement_timeout = 2000` — rather than to read resource data. No resources should be read.
+   * @param resourceTypes - The resource type(s) whose queries the statement configures.
+   * @param options - Optional overrides.
+   * @param options.source - Short label identifying the call site.
+   * @returns Options describing the reader configuration access.
+   */
+  sqlReadConfig: (resourceTypes: ResourceTypeInput, options?: { source?: string }): ExecuteSqlOptions => {
+    return {
+      mode: DatabaseMode.READER,
+      operation: 'configuration',
+      resourceTypes,
+      source: options?.source,
+    };
+  },
+
+  /**
+   * Use when acquiring the WRITER client only to issue configuration statements — e.g.
+   * `set_config('statement_timeout', ..., true)` inside a transaction — rather than to read or
+   * write resource data. Like {@link repoAccess.sqlReadConfig} but on the writer (the connection a
+   * transaction is pinned to).
+   * @param resourceTypes - The resource type(s) whose queries the statement configures.
+   * @param options - Optional overrides.
+   * @param options.source - Short label identifying the call site.
+   * @returns Options describing the writer configuration access.
+   */
+  sqlWriteConfig: (resourceTypes: ResourceTypeInput, options?: { source?: string }): ExecuteSqlOptions => {
+    return {
+      mode: DatabaseMode.WRITER,
+      operation: 'configuration',
+      resourceTypes,
+      source: options?.source,
+    };
+  },
+};
