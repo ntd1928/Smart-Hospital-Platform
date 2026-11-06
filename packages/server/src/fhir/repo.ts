@@ -180,75 +180,6 @@ export interface ReadResourceOptions extends InteractionOptions {
   checkCacheOnly?: boolean;
 }
 
-// old implementation, keep for reference
-//   findActiveAppointmentForSlot,
-//   findAppointmentForSlot,
-//   findSlotConflict,
-//   getAppointmentPractitionerReferences,
-// } from './appointment-conflicts';
-// import { clamp, makeOperationDefinitionParameter, parseParametersFromDefinitions } from './operations/utils/parameters';
-// import { getPatients } from './patient';
-// import { getResourceTypesFromReferences, replaceConditionalReferences, validateResourceReferences } from './references';
-// import type {
-//   ExecuteSqlOptions,
-//   RepositoryAccessOptions,
-//   ResourceTypeInput,
-//   TransactionSqlOptions,
-// } from './repository/access-tracker';
-// import { normalizeResourceTypes, repoAccess } from './repository/access-tracker';
-// import { removeField } from './repository/field-utils';
-// import { removeCachedProfile } from './repository/profile-cache';
-// import type {
-//   ConnectionScope,
-//   RepositoryConnection,
-//   StatementTimeoutOptions,
-// } from './repository/repository-connection';
-// import type { ConnectionEntry } from './repository/repository-connections';
-// import { RepositoryConnections } from './repository/repository-connections';
-// import type { RepositoryContext } from './repository/repository-context';
-// import type { CacheEntry } from './repository/resource-cache';
-// import {
-//   deleteResourceCacheEntries,
-//   deleteResourceCacheEntry,
-//   getResourceCacheEntries,
-//   getResourceCacheEntry,
-//   setResourceCacheEntry,
-// } from './repository/resource-cache';
-// import type { HistoryRow } from './repository/row-builder';
-// import {
-//   buildDeletedResourceRow,
-//   buildDeleteHistoryContent,
-//   buildExpungedHistoryContent,
-//   buildResourceRow,
-//   parseHistoryContent,
-// } from './repository/row-builder';
-// import { validateRepositoryResource } from './repository/validation';
-// import type { ResourceCap } from './resource-cap';
-// import { getFullUrl } from './response';
-// import { rewriteAttachments, RewriteMode } from './rewrite';
-// import type { SearchOptions } from './search';
-// import { buildSearchExpression, searchByReferenceImpl, searchImpl } from './search';
-// import { lookupTables } from './searchparameter';
-// import type { ShardRouting } from './sharding';
-// import {
-//   getResourceTypeShardId,
-//   GLOBAL_SHARD_ID,
-//   normalizeShardId,
-//   resolveShardId,
-//   shardRoutingError,
-//   TODO_SHARD_ID,
-// } from './sharding';
-// import type { Expression, PgQueryable } from './sql';
-// import { Condition, DeleteQuery, Disjunction, InsertQuery, SelectQuery } from './sql';
-// 
-// export interface InteractionOptions {
-//   verbose?: boolean;
-// }
-// 
-// export interface ReadResourceOptions extends InteractionOptions {
-//   checkCacheOnly?: boolean;
-// }
-
 export interface ResendSubscriptionsOptions extends InteractionOptions {
   interaction?: BackgroundJobInteraction;
   subscription?: string;
@@ -258,7 +189,6 @@ export interface ProcessAllResourcesOptions {
   delayBetweenPagesMs?: number;
 }
 
-// TODO: validate input
 export type { ExecuteSqlOptions, TransactionSqlOptions } from './repository/access-tracker';
 
 /** The shardId and scope of the transaction a Repository is bound to. */
@@ -274,64 +204,6 @@ function addSyntheticR4ProjectIfMissing(context: RepositoryContext): void {
     context.projects.push(syntheticR4Project);
   }
 }
-
-// old implementation, keep for reference
-//   buildDeleteHistoryContent,
-//   buildExpungedHistoryContent,
-//   buildResourceRow,
-//   parseHistoryContent,
-// } from './repository/row-builder';
-// import { validateRepositoryResource } from './repository/validation';
-// import type { ResourceCap } from './resource-cap';
-// import { getFullUrl } from './response';
-// import { rewriteAttachments, RewriteMode } from './rewrite';
-// import type { SearchOptions } from './search';
-// import { buildSearchExpression, searchByReferenceImpl, searchImpl } from './search';
-// import { lookupTables } from './searchparameter';
-// import type { ShardRouting } from './sharding';
-// import {
-//   getResourceTypeShardId,
-//   GLOBAL_SHARD_ID,
-//   normalizeShardId,
-//   resolveShardId,
-//   shardRoutingError,
-//   TODO_SHARD_ID,
-// } from './sharding';
-// import type { Expression, PgQueryable } from './sql';
-// import { Condition, DeleteQuery, Disjunction, InsertQuery, SelectQuery } from './sql';
-// 
-// export interface InteractionOptions {
-//   verbose?: boolean;
-// }
-// 
-// export interface ReadResourceOptions extends InteractionOptions {
-//   checkCacheOnly?: boolean;
-// }
-// 
-// export interface ResendSubscriptionsOptions extends InteractionOptions {
-//   interaction?: BackgroundJobInteraction;
-//   subscription?: string;
-// }
-// 
-// export interface ProcessAllResourcesOptions {
-//   delayBetweenPagesMs?: number;
-// }
-// 
-// export type { ExecuteSqlOptions, TransactionSqlOptions } from './repository/access-tracker';
-// 
-// /** The shardId and scope of the transaction a Repository is bound to. */
-// type TransactionBinding = {
-//   readonly shardId: string;
-//   readonly scope: ConnectionScope;
-// };
-// 
-// function addSyntheticR4ProjectIfMissing(context: RepositoryContext): void {
-//   if (context.projects && !context.projects.some((project) => project.id === syntheticR4Project.id)) {
-//     // Repositories with a project scope can also see the synthetic R4 project,
-//     // but repeated construction from the same context must not append duplicates.
-//     context.projects.push(syntheticR4Project);
-//   }
-// }
 
 /**
  * Returns the project IDs a caller may read for the given resource type.
@@ -3295,71 +3167,6 @@ export type SystemRepository = SuperAdminRepository & {
   readonly [systemRepository]: true;
 };
 
-// old implementation, keep for reference
-//   }
-// 
-//   isClosed(): boolean {
-//     if (this.closed) {
-//       return true;
-//     }
-//     // Only a transaction scope can end. An unbound repository presents each connection's root scope,
-//     // which has no parent and never leaves 'active', so there is nothing else to check.
-//     const bound = this.boundEntry();
-//     return bound ? bound.connection.isScopeEnded(this.scopeFor(bound)) : false;
-//   }
-// 
-//   /**
-//    * Asserts this repository may currently use the connections it is allowed to reach.
-//    */
-//   private assertUsable(): void {
-//     if (this.isClosed()) {
-//       throw new Error('Already closed');
-//     }
-//     const bound = this.boundEntry();
-//     // While bound to a live transaction a repository is confined to that one shard, so only that
-//     // connection's scope governs its usability.
-//     if (bound) {
-//       bound.connection.assertScope(this.scopeFor(bound));
-//       return;
-//     }
-//     // An unbound repository may reach any shard, so every connection must be usable. This is what
-//     // locks out a parent repository for the duration of its own child transaction: it presents the
-//     // root scope, which is an ancestor of the transaction scope rather than the current one.
-//     for (const entry of this.connections.entries()) {
-//       entry.connection.assertScope(entry.rootScope);
-//     }
-//   }
-// 
-//   /**
-//    * The connection carrying this repository's transaction binding, live or not.
-//    *
-//    * Deliberately independent of whether that transaction is still open: a repository bound to an
-//    * ended scope must stay dead, which is what {@link isClosed} and {@link assertUsable} rely on.
-//    * For "is a transaction actually open right now", use {@link inOwnTransaction}.
-//    * @returns The bound entry, or undefined when this repository holds no binding.
-//    */
-//   private boundEntry(): ConnectionEntry | undefined {
-//     return this.transaction && this.connections.peek(this.transaction.shardId);
-//   }
-// 
-//   /**
-//    * @returns True if this repository is inside its own open transaction.
-//    */
-//   private inOwnTransaction(): boolean {
-//     return this.boundEntry()?.connection.isInTransaction() ?? false;
-//   }
-// }
-// 
-// declare const superAdminRepository: unique symbol;
-// export type SuperAdminRepository = Repository & {
-//   readonly [superAdminRepository]: true;
-// };
-// 
-// declare const systemRepository: unique symbol;
-// export type SystemRepository = SuperAdminRepository & {
-//   readonly [systemRepository]: true;
-// };
-
 type SystemRepositoryContextDefaults = Pick<RepositoryContext, 'skipBackgroundJobs'>;
 
 /**
@@ -3504,73 +3311,6 @@ const patchOperationDefinition: OperationDefinition = {
     ]),
   ],
 };
-
-// old implementation, keep for reference
-//   return createSystemRepository({ kind: 'global-only' });
-// }
-// 
-// /**
-//  * This is a sharding future-proofing function that returns a SystemRepository for the specified shard.
-//  * Prefer using `Repository.getSystemRepo` or `getProjectSystemRepo` if working in the context of a project
-//  * or `getGlobalSystemRepo` if intentionally working in the global shard.
-//  * @param shardId - The shard ID.
-//  * @param connection - Optional caller-owned repository connection to use in the new Repository.
-//  * The repository is then limited to that connection's shard; see `RepositoryConnections`.
-//  * @param contextDefaults - Optional context defaults to apply before the fixed SystemRepository context.
-//  * @returns A SystemRepository for the specified shard.
-//  */
-// export function getShardSystemRepo(
-//   shardId: string,
-//   connection?: RepositoryConnection,
-//   contextDefaults?: SystemRepositoryContextDefaults
-// ): SystemRepository {
-//   return createSystemRepository(
-//     { kind: 'project-shard', shardId },
-//     connection && new RepositoryConnections(connection),
-//     undefined,
-//     contextDefaults
-//   );
-// }
-// 
-// /**
-//  * Returns a SystemRepository for the specified project's shard.
-//  *
-//  * Note: resolves to getShardSystemRepo(TODO_SHARD_ID) until realproject-shard
-//  * routing is implemented.
-//  *
-//  * @param _projectId - The project's ID, reference, or resource.
-//  * @returns A SystemRepository for the project's shard.
-//  */
-// export async function getProjectSystemRepo(
-//   _projectId: string | Reference<Project> | WithId<Project>
-// ): Promise<SystemRepository> {
-//   // Eventually, this will resolve the project's shard and return
-//   // a SystemRepository for that shard.
-//   // But for now, all projects are on the global shard.
-//   return getShardSystemRepo(TODO_SHARD_ID);
-// }
-// 
-// const patchOperationDefinition: OperationDefinition = {
-//   resourceType: 'OperationDefinition',
-//   name: 'FHIRPatch',
-//   code: 'UNUSED',
-//   kind: 'operation',
-//   status: 'unknown',
-//   system: false,
-//   type: false,
-//   instance: false,
-//   parameter: [
-//     makeOperationDefinitionParameter('in', 'operation', undefined, 1, '*', [
-//       makeOperationDefinitionParameter('in', 'type', 'code', 1, '1'),
-//       makeOperationDefinitionParameter('in', 'path', 'string', 1, '1'),
-//       makeOperationDefinitionParameter('in', 'name', 'string', 0, '1'),
-//       makeOperationDefinitionParameter('in', 'value', 'Any', 0, '1'),
-//       makeOperationDefinitionParameter('in', 'index', 'integer', 0, '1'),
-//       makeOperationDefinitionParameter('in', 'source', 'integer', 0, '1'),
-//       makeOperationDefinitionParameter('in', 'destination', 'integer', 0, '1'),
-//     ]),
-//   ],
-// };
 
 const SuperAdminProjectIdEditableResourceTypes = ['User', 'Subscription'];
 
