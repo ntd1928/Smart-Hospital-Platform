@@ -104,7 +104,6 @@ export async function closeRedis(): Promise<void> {
   }
 }
 
-// TODO: validate input
 function getRedisInstance(label: keyof typeof redisInstances): RedisWithoutDuplicate {
   if (closing) {
     throw new Error('Redis is closing, cannot get cache Redis');
@@ -115,54 +114,6 @@ function getRedisInstance(label: keyof typeof redisInstances): RedisWithoutDupli
   }
   return instance;
 }
-
-// TODO: validate input
-// old implementation, keep for reference
-//     }) as RedisWithoutDuplicate;
-//   }
-// }
-// 
-// let closing = false;
-// export async function closeRedis(): Promise<void> {
-//   try {
-//     closing = true;
-// 
-//     // Disconnect pub/sub subscribers
-//     for (const subscriber of redisInstances.pubSub.subscribers) {
-//       subscriber.disconnect();
-//       redisInstances.pubSub.subscribers.delete(subscriber);
-//     }
-//     redisInstances.pubSub.subscribers.clear();
-// 
-//     let quitAny = false;
-//     let key: keyof typeof redisInstances;
-//     // eslint-disable-next-line guard-for-in
-//     for (key in redisInstances) {
-//       const redis = redisInstances[key].redis;
-//       if (redis) {
-//         redisInstances[key].redis = undefined;
-//         await redis.quit();
-//         quitAny = true;
-//       }
-//     }
-//     if (quitAny) {
-//       await sleep(100);
-//     }
-//   } finally {
-//     closing = false;
-//   }
-// }
-// 
-// function getRedisInstance(label: keyof typeof redisInstances): RedisWithoutDuplicate {
-//   if (closing) {
-//     throw new Error('Redis is closing, cannot get cache Redis');
-//   }
-//   const instance = redisInstances[label].redis ?? redisInstances.default.redis;
-//   if (!instance) {
-//     throw new Error(`Redis instance for ${label} not initialized`);
-//   }
-//   return instance;
-// }
 
 /**
  * Gets the `Redis` instance designated for caching operations.
@@ -184,61 +135,6 @@ export function getRateLimitRedis(): RedisWithoutDuplicate {
   return getRedisInstance('rateLimit');
 }
 
-// TODO: add logging
-// old implementation, keep for reference
-//     }
-//     redisInstances.pubSub.subscribers.clear();
-// 
-//     let quitAny = false;
-//     let key: keyof typeof redisInstances;
-//     // eslint-disable-next-line guard-for-in
-//     for (key in redisInstances) {
-//       const redis = redisInstances[key].redis;
-//       if (redis) {
-//         redisInstances[key].redis = undefined;
-//         await redis.quit();
-//         quitAny = true;
-//       }
-//     }
-//     if (quitAny) {
-//       await sleep(100);
-//     }
-//   } finally {
-//     closing = false;
-//   }
-// }
-// 
-// function getRedisInstance(label: keyof typeof redisInstances): RedisWithoutDuplicate {
-//   if (closing) {
-//     throw new Error('Redis is closing, cannot get cache Redis');
-//   }
-//   const instance = redisInstances[label].redis ?? redisInstances.default.redis;
-//   if (!instance) {
-//     throw new Error(`Redis instance for ${label} not initialized`);
-//   }
-//   return instance;
-// }
-// 
-// /**
-//  * Gets the `Redis` instance designated for caching operations.
-//  * Falls back to the default instance if no separate cache Redis is configured.
-//  *
-//  * @returns The cache `Redis` instance.
-//  */
-// export function getCacheRedis(): RedisWithoutDuplicate {
-//   return getRedisInstance('cache');
-// }
-// 
-// /**
-//  * Gets the `Redis` instance designated for rate limiting operations.
-//  * Falls back to the default instance if no separate rate limit Redis is configured.
-//  *
-//  * @returns The rate limit `Redis` instance.
-//  */
-// export function getRateLimitRedis(): RedisWithoutDuplicate {
-//   return getRedisInstance('rateLimit');
-// }
-
 /**
  * Gets the `Redis` instance designated for pub/sub operations (publishing).
  * Falls back to the default instance if no separate pub/sub Redis is configured.
@@ -249,4 +145,77 @@ export function getPubSubRedis(): RedisWithoutDuplicate {
   return getRedisInstance('pubSub');
 }
 
-// TODO: implement remaining handlers
+/**
+ * Gets a `Redis` instance for use in subscriber mode.
+ * Duplicates from the pub/sub Redis instance if configured, otherwise from the default instance.
+ *
+ * The synchronous `.disconnect()` on this instance should be called instead of `.quit()` when you want to disconnect.
+ *
+ * @returns A `Redis` instance to use as a subscriber client.
+ */
+export function getPubSubRedisSubscriber(): RedisWithoutDuplicate & { quit: never } {
+  if (closing) {
+    throw new Error('Redis is closing, cannot create subscriber');
+  }
+
+  const sourceInstance = redisInstances.pubSub.redis ?? redisInstances.default.redis;
+  if (!sourceInstance) {
+    throw new Error('Redis not initialized');
+  }
+  const subscriber = (sourceInstance as Redis).duplicate();
+  redisInstances.pubSub.subscribers ??= new Set();
+  redisInstances.pubSub.subscribers.add(subscriber);
+
+  const subscriberId = randomUUID();
+  const logLifecycleEvent = (event: string, extra?: Record<string, unknown>): void => {
+    globalLogger.info('PubSub subscriber lifecycle', {
+      subscriberId,
+      event,
+      status: subscriber.status,
+      subscriberCount: redisInstances.pubSub.subscribers?.size ?? 0,
+      ...extra,
+    });
+  };
+
+  subscriber.on('connect', () => logLifecycleEvent('connect'));
+  subscriber.on('ready', () => logLifecycleEvent('ready'));
+  subscriber.on('reconnecting', (delay: number) => logLifecycleEvent('reconnecting', { delay }));
+  subscriber.on('close', () => logLifecycleEvent('close'));
+  subscriber.on('wait', () => logLifecycleEvent('wait'));
+  subscriber.on('error', (err: Error) => logLifecycleEvent('error', { error: err.message }));
+  subscriber.on('end', () => {
+    logLifecycleEvent('end');
+    redisInstances.pubSub.subscribers?.delete(subscriber);
+  });
+
+  logLifecycleEvent('created');
+
+  return subscriber as RedisWithoutDuplicate & { quit: never };
+}
+
+/**
+ * @returns The amount of active `Redis` subscriber instances.
+ */
+export function getPubSubRedisSubscriberCount(): number {
+  return redisInstances.pubSub.subscribers?.size ?? 0;
+}
+
+/**
+ * Returns all active Redis instances with their purpose labels.
+ * Always includes the default instance first, followed by any purpose-specific instances
+ * that are configured separately from the default.
+ *
+ * @returns An array of `{ label, instance }` for each active Redis instance.
+ */
+export function getAllRedisInstances(): { label: keyof typeof redisInstances; instance: RedisWithoutDuplicate }[] {
+  const results: { label: keyof typeof redisInstances; instance: RedisWithoutDuplicate }[] = [];
+  let label: keyof typeof redisInstances;
+  // eslint-disable-next-line guard-for-in
+  for (label in redisInstances) {
+    const instance = redisInstances[label].redis;
+    if (instance) {
+      results.push({ label, instance });
+    }
+  }
+  return results;
+}
