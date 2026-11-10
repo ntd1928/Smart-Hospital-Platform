@@ -34,43 +34,6 @@ type Interval<T extends number | Date> = {
   rInc?: boolean;
 };
 
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { Filter, SortRule, TypedValue } from '@medplum/core';
-// import {
-//   badRequest,
-//   evalFhirPathTyped,
-//   flatMapFilter,
-//   getSearchParameterDetails,
-//   OperationOutcomeError,
-//   Operator,
-//   SearchParameterType,
-//   toTypedValue,
-// } from '@medplum/core';
-// import type {
-//   Money,
-//   Period,
-//   Quantity,
-//   Range,
-//   Resource,
-//   ResourceType,
-//   SearchParameter,
-//   Timing,
-// } from '@medplum/fhirtypes';
-// import { shouldSearchParameterExist } from './presence';
-// import type { RangeColumnSearchParameterImplementation } from './searchparameter';
-// import { getSearchParameterImplementation, SearchStrategies } from './searchparameter';
-// import type { Expression, SelectQuery } from './sql';
-// import { Column, ColumnType, Condition, Negation } from './sql';
-// 
-// type Interval<T extends number | Date> = {
-//   left?: T;
-//   right?: T;
-//   lInc?: boolean;
-//   rInc?: boolean;
-// };
-
 export function buildRangeColumns(
   searchParam: SearchParameter,
   impl: RangeColumnSearchParameterImplementation,
@@ -124,7 +87,6 @@ function extractDateTimeParameter(
   }
 }
 
-// NOTE: temporary workaround
 function buildDateTimeRange(typed: TypedValue): Interval<Date> | undefined {
   switch (typed.type) {
     case 'Period':
@@ -175,7 +137,6 @@ function buildRangeFromPeriod({ start, end }: Period): Interval<Date> {
   return range;
 }
 
-// TODO: add logging
 export function parseDateTimeToRange(dt: string, approximate?: boolean): Interval<Date> {
   let start = new Date(dt);
   let end = new Date(start); // Copy start time before modifying
@@ -214,41 +175,6 @@ function formatEndpoint(e: any): string {
   return e?.toISOString?.() ?? e?.toString?.() ?? '';
 }
 
-// FIXME: handle error case properly
-// old implementation, keep for reference
-//     // Year precision
-//     end.setUTCFullYear(end.getUTCFullYear() + 1);
-//   } else if (len <= 7) {
-//     // Month precision
-//     end.setUTCMonth(end.getUTCMonth() + 1);
-//   } else if (len <= 10) {
-//     // Day precision
-//     end.setUTCDate(end.getUTCDate() + 1);
-//   } else if (len <= 20) {
-//     // Second precision
-//     end.setUTCSeconds(end.getUTCSeconds() + 1);
-//   } else {
-//     // Millisecond precision
-//     end.setUTCMilliseconds(end.getUTCMilliseconds() + 1);
-//   }
-// 
-//   if (approximate) {
-//     const startTime = start.getTime();
-//     const deltaMs = (Date.now() - startTime) * 0.1;
-//     start = new Date(startTime - deltaMs);
-//     end = new Date(end.getTime() + deltaMs);
-//   }
-//   return { lInc: true, left: start, right: end, rInc: false };
-// }
-// 
-// function formatRange(r: Interval<any>): string {
-//   return `${r.lInc ? '[' : '('}${formatEndpoint(r.left)},${formatEndpoint(r.right)}${r.rInc ? ']' : ')'}`;
-// }
-// 
-// function formatEndpoint(e: any): string {
-//   return e?.toISOString?.() ?? e?.toString?.() ?? '';
-// }
-
 function extractNumberParameter(
   searchParam: SearchParameter,
   impl: RangeColumnSearchParameterImplementation,
@@ -285,51 +211,6 @@ function extractNumberParameter(
     }
   }
 }
-
-// old implementation, keep for reference
-//   return `${r.lInc ? '[' : '('}${formatEndpoint(r.left)},${formatEndpoint(r.right)}${r.rInc ? ']' : ')'}`;
-// }
-// 
-// function formatEndpoint(e: any): string {
-//   return e?.toISOString?.() ?? e?.toString?.() ?? '';
-// }
-// 
-// function extractNumberParameter(
-//   searchParam: SearchParameter,
-//   impl: RangeColumnSearchParameterImplementation,
-//   resource: Resource,
-//   columns: Record<string, any>
-// ): void {
-//   const details = getSearchParameterDetails(resource.resourceType, searchParam);
-//   const typedValues = evalFhirPathTyped(details.parsedExpression, [toTypedValue(resource)]);
-//   if (!typedValues.length) {
-//     return;
-//   }
-// 
-//   if (impl.array) {
-//     let lowest: number | undefined;
-//     const values = flatMapFilter(typedValues, (v) => {
-//       const range = buildNumericRange(v);
-//       if (!range) {
-//         return undefined;
-//       }
-//       const lowerBound = range.left ?? range.right;
-//       if (lowest === undefined || (lowerBound !== undefined && lowest > lowerBound)) {
-//         lowest = lowerBound;
-//       }
-//       return formatRange(range);
-//     });
-//     columns[impl.rangeColumnName] = `{${values.join(',')}}`;
-//     columns[impl.sortColumnName] = lowest;
-//   } else {
-//     const range = buildNumericRange(typedValues[0]);
-//     if (range) {
-//       const value = formatRange(range);
-//       columns[impl.rangeColumnName] = value;
-//       columns[impl.sortColumnName] = range.left ?? range.right;
-//     }
-//   }
-// }
 
 function buildNumericRange(typed: TypedValue): Interval<number> | undefined {
   switch (typed.type) {
