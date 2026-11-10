@@ -7,17 +7,6 @@ function lowercaseFirstLetter(str: string): string {
   return str.charAt(0).toLowerCase() + str.slice(1);
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import { isObject, PropertyType } from '@medplum/core';
-// import type { Resource } from '@medplum/fhirtypes';
-// 
-// function lowercaseFirstLetter(str: string): string {
-//   return str.charAt(0).toLowerCase() + str.slice(1);
-// }
-
 function resolveFieldName(input: any, fieldName: string): string[] {
   if (!fieldName.endsWith('[x]')) {
     return [fieldName];
@@ -34,33 +23,6 @@ function resolveFieldName(input: any, fieldName: string): string[] {
     return false;
   });
 }
-
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import { isObject, PropertyType } from '@medplum/core';
-// import type { Resource } from '@medplum/fhirtypes';
-// 
-// function lowercaseFirstLetter(str: string): string {
-//   return str.charAt(0).toLowerCase() + str.slice(1);
-// }
-// 
-// function resolveFieldName(input: any, fieldName: string): string[] {
-//   if (!fieldName.endsWith('[x]')) {
-//     return [fieldName];
-//   }
-// 
-//   const baseKey = fieldName.slice(0, -3);
-//   return Object.keys(input).filter((k) => {
-//     if (k.startsWith(baseKey)) {
-//       const maybePropertyType = k.substring(baseKey.length);
-//       if (maybePropertyType in PropertyType || lowercaseFirstLetter(maybePropertyType) in PropertyType) {
-//         return true;
-//       }
-//     }
-//     return false;
-//   });
-// }
 
 /**
  * Removes a field from the input resource; supports nested fields.
