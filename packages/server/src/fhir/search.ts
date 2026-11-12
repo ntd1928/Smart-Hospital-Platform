@@ -237,58 +237,6 @@ function applyCountAndOffsetLimits<T extends Resource>(
   }
 }
 
-// old implementation, keep for reference
-//       cond.parameter = refValue;
-//     }
-//     // Update each column with the current reference value literal
-//     for (const column of referenceColumns) {
-//       column.actualColumnName = `'${refValue}'`;
-//     }
-//     unionAllBuilder.add(searchQuery);
-//   }
-// 
-//   const rows: {
-//     content: string;
-//     ref: string;
-//   }[] = await repo.executeSql(
-//     unionAllBuilder,
-//     repoAccess.sqlRead(trackedResourceTypes, { source: 'search.searchByReference' })
-//   );
-// 
-//   const results: Record<string, WithId<T>[]> = Object.create(null);
-//   for (const ref of referenceValues) {
-//     results[ref] = [];
-//   }
-//   for (const row of rows) {
-//     const resource = JSON.parse(row.content) as WithId<T>;
-//     removeResourceFields(resource, repo, searchRequest);
-//     results[row.ref].push(resource);
-//   }
-// 
-//   return results;
-// }
-// 
-// function applyCountAndOffsetLimits<T extends Resource>(
-//   searchRequest: SearchRequest
-// ): asserts searchRequest is SearchRequestWithCountAndOffset<T> {
-//   if (searchRequest.count === undefined) {
-//     searchRequest.count = DEFAULT_SEARCH_COUNT;
-//   } else if (searchRequest.count > maxSearchResults) {
-//     searchRequest.count = maxSearchResults;
-//   }
-// 
-//   if (searchRequest.offset === undefined) {
-//     searchRequest.offset = 0;
-//   } else {
-//     const maxOffset = getConfig().maxSearchOffset;
-//     if (maxOffset !== undefined && searchRequest.offset > maxOffset) {
-//       throw new OperationOutcomeError(
-//         badRequest(`Search offset exceeds maximum (got ${searchRequest.offset}, max ${maxOffset})`)
-//       );
-//     }
-//   }
-// }
-
 /**
  * Validates that the resource type(s) are valid and that the user has permission to read them.
  * @param repo - The user's repository.
@@ -538,66 +486,6 @@ function removeResourceFields(resource: Resource, repo: Repository, searchReques
   }
 }
 
-// old implementation, keep for reference
-// }
-// 
-// function getBaseSelectQueryForResourceType(
-//   repo: Repository,
-//   resourceType: ResourceType,
-//   searchRequest: SearchRequest,
-//   opts?: GetBaseSelectQueryOptions
-// ): SelectQuery {
-//   opts?.trackedResourceTypes?.add(resourceType);
-//   const builder = new SelectQuery(resourceType);
-//   const addColumns = opts?.addColumns !== false;
-//   const idColumn = new Column(resourceType, 'id');
-//   if (addColumns) {
-//     builder
-//       .column(idColumn)
-//       .column(new Column(resourceType, 'lastUpdated'))
-//       .column(new Column(resourceType, 'content'));
-//   }
-//   if (opts?.maxResourceVersion !== undefined) {
-//     builder.whereExpr(new Condition(new Column(resourceType, '__version'), '<=', opts.maxResourceVersion));
-//   }
-//   if (!searchRequest.filters?.some((f) => f.code === '_deleted')) {
-//     repo.addDeletedFilter(builder);
-//   }
-//   repo.addSecurityFilters(builder, resourceType, AccessPolicyInteraction.SEARCH);
-//   addSearchFilters(repo, builder, resourceType, searchRequest, opts?.trackedResourceTypes);
-//   if (opts?.resourceTypeQueryCallback) {
-//     opts.resourceTypeQueryCallback(resourceType, builder);
-//   }
-// 
-//   if (addColumns && builder.joins.length > 0) {
-//     builder.distinctOn(idColumn);
-//   }
-//   return builder;
-// }
-// 
-// function removeResourceFields(resource: Resource, repo: Repository, searchRequest: SearchRequest): void {
-//   repo.removeHiddenFields(resource);
-//   if (searchRequest.fields) {
-//     const schema = getDataType(resource.resourceType);
-//     subsetResource(
-//       resource,
-//       schema.mandatoryProperties ? [...schema.mandatoryProperties, ...searchRequest.fields] : searchRequest.fields
-//     );
-//   } else if (searchRequest.summary) {
-//     const schema = getDataType(resource.resourceType);
-//     if (searchRequest.summary === 'data') {
-//       subsetResource(
-//         resource,
-//         Object.keys(resource).filter((k) => k !== 'text')
-//       );
-//     } else if (searchRequest.summary === 'text') {
-//       subsetResource(resource, schema.mandatoryProperties ? ['text', ...schema.mandatoryProperties] : ['text']);
-//     } else if (searchRequest.summary === 'true') {
-//       subsetResource(resource, schema.summaryProperties ? [...schema.summaryProperties] : []);
-//     }
-//   }
-// }
-
 /**
  * Builds the server-specific behavior for the shared `_include` / `_revinclude` implementation.
  *
@@ -822,7 +710,6 @@ function getSearchUrl(searchRequest: SearchRequest): string {
   return `${getConfig().baseUrl}fhir/R4/${searchRequest.resourceType}${formatSearchQuery(searchRequest)}`;
 }
 
-// TODO: add logging
 export interface CountResult {
   estimate: number;
   accurate?: number;
@@ -1531,4 +1418,549 @@ function validateDateValue(value: string): void {
   }
 }
 
-// TODO: implement remaining handlers
+/**
+ * Adds a date or date/time search filter.
+ * @param table - The resource table name.
+ * @param impl - The search parameter implementation info.
+ * @param filter - The search filter.
+ * @returns The select query condition.
+ */
+export function buildDateSearchFilter(
+  table: string,
+  impl: ColumnSearchParameterImplementation,
+  filter: Filter
+): Expression {
+  if (filter.operator === Operator.IN || filter.operator === Operator.NOT_IN) {
+    throw new OperationOutcomeError(invalidSearchOperator(filter.operator, filter.code));
+  }
+  validateDateValue(filter.value);
+
+  if (table === 'MeasureReport' && impl.columnName === 'period') {
+    // Handle special case for "MeasureReport.period"
+    // This is a trial for using "tstzrange" columns for date/time ranges.
+    // Eventually, this special case will go away, and this will become the default behavior for all "date" search parameters.
+    // See Postgres Range Types: https://www.postgresql.org/docs/current/rangetypes.html
+    // See FHIR "date" search: https://hl7.org/fhir/r4/search.html#date
+    const column = new Column(table, 'period_range');
+    const period = toPeriod(filter.value);
+    if (!period) {
+      throw new OperationOutcomeError(badRequest(`Invalid period value: ${filter.value}`));
+    }
+    const periodRangeString = periodToRangeString(period);
+    if (!periodRangeString) {
+      throw new OperationOutcomeError(badRequest(`Invalid period value: ${filter.value}`));
+    }
+    switch (filter.operator) {
+      case Operator.EQUALS:
+        return new Condition(column, 'RANGE_OVERLAPS', periodRangeString);
+      case Operator.NOT:
+      case Operator.NOT_EQUALS:
+        return new Negation(new Condition(column, 'RANGE_OVERLAPS', periodRangeString));
+      case Operator.LESS_THAN:
+        return new Condition(column, 'RANGE_OVERLAPS', `(,${period.end})`, ColumnType.TSTZRANGE);
+      case Operator.LESS_THAN_OR_EQUALS:
+        return new Condition(column, 'RANGE_OVERLAPS', `(,${period.end}]`, ColumnType.TSTZRANGE);
+      case Operator.GREATER_THAN:
+        return new Condition(column, 'RANGE_OVERLAPS', `(${period.start},)`, ColumnType.TSTZRANGE);
+      case Operator.GREATER_THAN_OR_EQUALS:
+        return new Condition(column, 'RANGE_OVERLAPS', `[${period.start},)`, ColumnType.TSTZRANGE);
+      case Operator.STARTS_AFTER:
+        return new Condition(column, 'RANGE_STRICTLY_RIGHT_OF', periodRangeString, ColumnType.TSTZRANGE);
+      case Operator.ENDS_BEFORE:
+        return new Condition(column, 'RANGE_STRICTLY_LEFT_OF', periodRangeString, ColumnType.TSTZRANGE);
+      default:
+        throw new Error(`Unknown FHIR operator: ${filter.operator}`);
+    }
+  }
+
+  const column = new Column(table, impl.columnName);
+  const columnType = getSearchParamColumnType(impl);
+  const negated = filter.operator === Operator.NOT_EQUALS || filter.operator === Operator.NOT;
+  if (impl.array) {
+    const condition = new Condition(column, 'ARRAY_OVERLAPS_AND_IS_NOT_NULL', filter.value, columnType);
+    return negated ? new Negation(condition) : condition;
+  } else {
+    return new Condition(column, fhirOperatorToSqlOperator(filter.operator), filter.value, columnType);
+  }
+}
+
+/**
+ * Builds a quantity search filter.
+ * @param table - The resource table name.
+ * @param impl - The search parameter implementation info.
+ * @param filter - The search filter.
+ * @returns The select query condition.
+ */
+function buildQuantitySearchFilter(
+  table: string,
+  impl: ColumnSearchParameterImplementation,
+  filter: Filter
+): Expression {
+  const [number, _system, _code] = splitN(filter.value, '|', 3);
+  if (!number) {
+    throw new OperationOutcomeError(badRequest('Invalid quantity value: ' + filter.value));
+  }
+
+  if (filter.operator === Operator.APPROXIMATELY) {
+    // Search for operators within 10% of the value
+    // See: https://hl7.org/fhir/R4/search.html#prefix
+    // 	 The value for the parameter in the resource is approximately the same to the provided value.
+    //   Note that the recommended value for the approximation is 10% of the stated value
+    //   (or for a date, 10% of the gap between now and the date), but systems may choose other values where appropriate
+    const numberValue = Number.parseFloat(number);
+    return new Conjunction([
+      new Condition(new Column(table, impl.columnName), '>=', numberValue * 0.9),
+      new Condition(new Column(table, impl.columnName), '<=', numberValue * 1.1),
+    ]);
+  }
+
+  return new Condition(new Column(table, impl.columnName), fhirOperatorToSqlOperator(filter.operator), number);
+}
+
+/**
+ * Adds all "order by" clauses to the query builder.
+ * @param repo - The repository.
+ * @param builder - The client query builder.
+ * @param searchRequest - The search request.
+ */
+function addSortRules(repo: Repository, builder: SelectQuery, searchRequest: SearchRequest): void {
+  for (const sortRule of searchRequest.sortRules ?? EMPTY) {
+    addOrderByClause(repo, builder, searchRequest, sortRule);
+  }
+}
+
+/**
+ * Adds a single "order by" clause to the query builder.
+ * @param repo - The repository.
+ * @param builder - The client query builder.
+ * @param searchRequest - The search request.
+ * @param sortRule - The sort rule.
+ */
+function addOrderByClause(
+  repo: Repository,
+  builder: SelectQuery,
+  searchRequest: SearchRequest,
+  sortRule: SortRule
+): void {
+  if (sortRule.code === '_id') {
+    builder.orderBy('id', !!sortRule.descending);
+    return;
+  }
+
+  if (sortRule.code === '_lastUpdated') {
+    builder.orderBy('lastUpdated', !!sortRule.descending);
+    return;
+  }
+
+  const resourceType = searchRequest.resourceType;
+  const param = getSearchParameter(resourceType, sortRule.code);
+  if (!param?.code) {
+    throw new OperationOutcomeError(badRequest('Unknown search parameter: ' + sortRule.code));
+  }
+
+  const impl = getSearchParameterImplementation(resourceType, param);
+  if (impl.searchStrategy === SearchStrategies.TOKEN_COLUMN) {
+    addTokenColumnsOrderBy(builder, impl, sortRule);
+  } else if (impl.searchStrategy === SearchStrategies.RANGE_COLUMN) {
+    if (repo.supportsRangeSearch()) {
+      addRangeColumnsOrderBy(builder, impl, sortRule);
+    } else {
+      builder.orderBy(impl.columnName, sortRule.descending);
+    }
+  } else if (impl.searchStrategy === SearchStrategies.LOOKUP_TABLE) {
+    impl.lookupTable.addOrderBy(builder, impl, resourceType, sortRule);
+  } else {
+    impl satisfies ColumnSearchParameterImplementation;
+    builder.orderBy(impl.columnName, sortRule.descending);
+  }
+}
+
+/**
+ * Converts a FHIR search operator into a SQL operator.
+ * Only works for simple conversions.
+ * For complex conversions, need to build custom SQL.
+ * @param fhirOperator - The FHIR operator.
+ * @returns The equivalent SQL operator.
+ */
+function fhirOperatorToSqlOperator(fhirOperator: Operator): keyof typeof SQL {
+  switch (fhirOperator) {
+    case Operator.EQUALS:
+    case Operator.EXACT:
+      return '=';
+    case Operator.NOT:
+    case Operator.NOT_EQUALS:
+      return '!=';
+    case Operator.GREATER_THAN:
+    case Operator.STARTS_AFTER:
+      return '>';
+    case Operator.GREATER_THAN_OR_EQUALS:
+      return '>=';
+    case Operator.LESS_THAN:
+    case Operator.ENDS_BEFORE:
+      return '<';
+    case Operator.LESS_THAN_OR_EQUALS:
+      return '<=';
+    default:
+      throw new Error(`Unknown FHIR operator: ${fhirOperator}`);
+  }
+}
+
+function buildCondition(
+  impl: ColumnSearchParameterImplementation,
+  filter: Filter,
+  values: string[],
+  column?: Column | string
+): Condition | Negation {
+  column = column ?? impl.columnName;
+  const columnType = getSearchParamColumnType(impl);
+  const negated = filter.operator === Operator.NOT_EQUALS || filter.operator === Operator.NOT;
+  if (impl.array) {
+    const condition = new Condition(column, 'ARRAY_OVERLAPS_AND_IS_NOT_NULL', values, columnType);
+    return negated ? new Negation(condition) : condition;
+  } else if (values.length > 1) {
+    const condition = new Condition(column, 'IN', values, columnType);
+    return negated ? new Negation(condition) : condition;
+  } else {
+    return new Condition(column, negated ? 'IS_DISTINCT_FROM' : '=', values[0], columnType);
+  }
+}
+
+function buildChainedSearch(
+  repo: Repository,
+  selectQuery: SelectQuery,
+  resourceType: string,
+  param: ChainedSearchParameter,
+  trackedResourceTypes?: TrackedResourceTypes
+): Expression {
+  if (param.chain.length > 3) {
+    throw new OperationOutcomeError(badRequest('Search chains longer than three links are not currently supported'));
+  }
+
+  for (const link of param.chain) {
+    trackedResourceTypes?.add(link.originType as ResourceType);
+    trackedResourceTypes?.add(link.targetType as ResourceType);
+  }
+
+  // Special case: single-link chain of the form param._id=<id> can be rewritten as param=ResourceType/<id>
+  // Note that this does slightly change the behavior of the search query: true chained search would require the
+  // reference to point to an existing resource, while the rewritten query just matches the reference string
+  if (
+    param.chain.length === 1 &&
+    param.filter?.code === '_id' &&
+    param.chain[0].direction === Direction.FORWARD &&
+    (param.filter.operator === Operator.EQUALS ||
+      param.filter.operator === Operator.EXACT ||
+      param.filter.operator === Operator.NOT ||
+      param.filter.operator === Operator.NOT_EQUALS)
+  ) {
+    const { targetType, code } = param.chain[0];
+    const targetId = param.filter.value;
+    return buildSearchFilterExpression(
+      repo,
+      selectQuery,
+      resourceType as ResourceType,
+      resourceType,
+      { code, operator: param.filter.operator, value: `${targetType}/${targetId}` },
+      trackedResourceTypes
+    );
+  }
+
+  for (const link of param.chain) {
+    const referenceTableType = link.direction === Direction.FORWARD ? link.originType : link.targetType;
+    if (isChainedSearchDisabled(referenceTableType)) {
+      throw new OperationOutcomeError(badRequest(`Chained search is disabled for ${referenceTableType}`));
+    }
+  }
+
+  return buildChainedSearchUsingReferenceTable(repo, selectQuery, param, trackedResourceTypes);
+}
+
+/**
+ * Builds a chained search using reference tables.
+ * This is the preferred technique for chained searches.
+ * However, reference tables were only populated after Medplum version 2.2.0.
+ * Self-hosted servers need to run a full re-index before this technique can be used.
+ * @param repo - The repository.
+ * @param selectQuery - The select query builder.
+ * @param param - The chained search parameter.
+ * @param trackedResourceTypes - Resource types involved in the logical query.
+ * @returns The WHERE clause expression for the final chained filter.
+ */
+function buildChainedSearchUsingReferenceTable(
+  repo: Repository,
+  selectQuery: SelectQuery,
+  param: ChainedSearchParameter,
+  trackedResourceTypes?: TrackedResourceTypes
+): Expression {
+  let link = param.chain[0];
+  validateSearchResourceType(repo, link.targetType as ResourceType);
+  let currentTable = nextChainedTable(link);
+
+  // Set up subquery for EXISTS(), starting on the first link of the chain
+  let innerQuery: SelectQuery;
+  if (link.code === '_compartment') {
+    innerQuery = new SelectQuery(currentTable).whereExpr(
+      getCompartmentJoinCondition(selectQuery.effectiveTableName, link, currentTable)
+    );
+  } else if (link.implementation.type === SearchParameterType.CANONICAL) {
+    innerQuery = new SelectQuery(currentTable).whereExpr(
+      getCanonicalJoinCondition(selectQuery.effectiveTableName, link, currentTable)
+    );
+  } else {
+    innerQuery = new SelectQuery(currentTable).whereExpr(
+      lookupTableJoinCondition(selectQuery.effectiveTableName, link, currentTable)
+    );
+    currentTable = linkLiteralReference(innerQuery, currentTable, link);
+  }
+
+  // Add joins to inner query for all subsequent chain links
+  for (let i = 1; i < param.chain.length; i++) {
+    link = param.chain[i];
+    validateSearchResourceType(repo, link.targetType as ResourceType);
+    if (link.code === '_compartment') {
+      // Compartment search is joined directly to the target table as a special case
+      const nextTable = innerQuery.getNextJoinAlias();
+      const join = getCompartmentJoinCondition(currentTable, link, nextTable);
+      innerQuery.join('LEFT JOIN', nextChainedTable(link), nextTable, join);
+      currentTable = nextTable;
+    } else if (link.implementation.type === SearchParameterType.CANONICAL) {
+      currentTable = linkCanonicalReference(innerQuery, currentTable, link);
+    } else {
+      const lookupTable = linkReferenceLookupTable(innerQuery, currentTable, link);
+      currentTable = linkLiteralReference(innerQuery, lookupTable, link);
+    }
+  }
+
+  // Add terminal conditions on final target table, and return EXISTS() over subquery
+  innerQuery
+    .where(new Column(currentTable, 'id'), '!=', null)
+    .whereExpr(
+      buildSearchFilterExpression(
+        repo,
+        innerQuery,
+        link.targetType as ResourceType,
+        currentTable,
+        param.filter,
+        trackedResourceTypes
+      )
+    );
+  return new SqlFunction('EXISTS', [innerQuery]);
+}
+
+/**
+ * Join a query to the next table via canonical reference (i.e. by `url`).
+ * @param selectQuery - The query to which the join will be added.
+ * @param currentTable - The "current" table in the chained search construction.
+ * @param link - The current link of the chained search.
+ * @returns The next table alias.
+ */
+function linkCanonicalReference(selectQuery: SelectQuery, currentTable: string, link: ChainedSearchLink): string {
+  const nextTable = selectQuery.getNextJoinAlias();
+  const join = getCanonicalJoinCondition(currentTable, link, nextTable);
+  selectQuery.join('LEFT JOIN', nextChainedTable(link), nextTable, join);
+  return nextTable;
+}
+
+/**
+ * Constructs the condition to join on the `_compartment` search parameter.
+ * @param currentTable - The "current" resource table (the outer query table for the first link).
+ * @param link - The current link of the chained search.
+ * @param nextTable - The resource table joined for this link.
+ * @returns The join expression.
+ */
+function getCompartmentJoinCondition(currentTable: string, link: ChainedSearchLink, nextTable: string): Expression {
+  const holder = link.direction === Direction.FORWARD ? currentTable : nextTable;
+  const otherEnd = link.direction === Direction.FORWARD ? nextTable : currentTable;
+  return new Condition(new Column(otherEnd, 'id'), 'IN_SUBQUERY', new Column(holder, link.implementation.columnName));
+}
+
+/**
+ * Join a query to a reference lookup table for chained search.
+ * @param selectQuery - The query to which the join will be added.
+ * @param currentTable - The "current" table in the chained search construction.
+ * @param link - The current link of the chained search.
+ * @returns The next table alias.
+ */
+function linkReferenceLookupTable(selectQuery: SelectQuery, currentTable: string, link: ChainedSearchLink): string {
+  const referenceTable = selectQuery.getNextJoinAlias();
+  selectQuery.join(
+    'LEFT JOIN',
+    nextChainedTable(link),
+    referenceTable,
+    lookupTableJoinCondition(currentTable, link, referenceTable)
+  );
+  return referenceTable;
+}
+
+/**
+ * Join a query to the next resource table for chained search.
+ * @param selectQuery - The query to which the join will be added.
+ * @param lookupTable - The "current" table in the chained search construction, assumed to be a reference lookup table.
+ * @param link - The current link of the chained search.
+ * @returns The next table alias.
+ */
+function linkLiteralReference(selectQuery: SelectQuery, lookupTable: string, link: ChainedSearchLink): string {
+  const nextColumn = link.direction === Direction.FORWARD ? 'targetId' : 'resourceId';
+  const nextTable = selectQuery.getNextJoinAlias();
+  selectQuery.join(
+    'LEFT JOIN',
+    link.targetType,
+    nextTable,
+    new Condition(new Column(nextTable, 'id'), '=', new Column(lookupTable, nextColumn))
+  );
+
+  return nextTable;
+}
+
+function getCanonicalJoinCondition(currentTable: string, link: ChainedSearchLink, nextTable: string): Expression {
+  let sourceTable: string, targetTable: string, targetType: string;
+  if (link.direction === Direction.FORWARD) {
+    sourceTable = currentTable;
+    targetTable = nextTable;
+    targetType = link.targetType;
+  } else {
+    sourceTable = nextTable;
+    targetTable = currentTable;
+    targetType = link.originType;
+  }
+
+  if (!getSearchParameter(targetType, 'url')) {
+    throw new OperationOutcomeError(
+      badRequest(`${targetTable} cannot be chained via canonical reference (${sourceTable}:${link.code})`)
+    );
+  }
+
+  const eq = link.implementation.array ? 'IN_SUBQUERY' : '=';
+  return new Condition(new Column(targetTable, 'url'), eq, new Column(sourceTable, link.implementation.columnName));
+}
+
+function nextChainedTable(link: ChainedSearchLink): string {
+  if (link.implementation.type === SearchParameterType.CANONICAL || link.code === '_compartment') {
+    // Compartment and canonical links join the far resource table directly
+    return link.targetType;
+  } else if (link.direction === Direction.FORWARD) {
+    return `${link.originType}_References`;
+  } else {
+    return `${link.targetType}_References`;
+  }
+}
+
+/**
+ * Constructs the condition for joining a resource table to a reference lookup table for chained search.
+ * @param currentTable - The "current" table in the chained search construction, assumed to be a resource table.
+ * @param link - The current link of the chained search.
+ * @param nextTable - The reference lookup table next in the chained search.
+ * @returns The expression relating the two tables, which can be used as a JOIN condition or in a WHERE clause.
+ */
+function lookupTableJoinCondition(currentTable: string, link: ChainedSearchLink, nextTable: string): Expression {
+  const column = link.direction === Direction.FORWARD ? 'resourceId' : 'targetId';
+  return new Conjunction([
+    new Condition(new Column(nextTable, column), '=', new Column(currentTable, 'id')),
+    new Condition(new Column(nextTable, 'code'), '=', link.code),
+  ]);
+}
+
+export function parseChainedParameter(resourceType: string, searchFilter: Filter): ChainedSearchParameter {
+  let currentResourceType = resourceType;
+  const parts = splitChainedSearch(searchFilter.code);
+
+  const chain: ChainedSearchLink[] = [];
+  let filter: Filter | undefined;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.startsWith('_has')) {
+      const link = parseReverseChainLink(part, currentResourceType);
+      chain.push(link);
+      currentResourceType = link.targetType;
+    } else if (i === parts.length - 1) {
+      const [code, modifier] = splitN(part, ':', 2);
+      if (code === '_filter') {
+        filter = { code: '_filter', operator: Operator.EQUALS, value: searchFilter.value };
+      } else {
+        const searchParam = getSearchParameter(currentResourceType, code);
+        if (!searchParam) {
+          throw new Error(`Invalid search parameter at end of chain: ${currentResourceType}?${code}`);
+        }
+        filter = parseParameter(searchParam, searchFilter.operator, modifier, searchFilter.value);
+      }
+    } else {
+      const link = parseChainLink(part, currentResourceType);
+      chain.push(link);
+      currentResourceType = link.targetType;
+    }
+  }
+
+  if (!filter) {
+    throw new OperationOutcomeError(badRequest('Unterminated chained search'));
+  }
+
+  return { chain, filter };
+}
+
+function parseChainLink(param: string, currentResourceType: string): ChainedSearchLink {
+  const [code, modifier] = splitN(param, ':', 2);
+  const searchParam = getSearchParameter(currentResourceType, code);
+  if (!searchParam) {
+    throw new Error(`Invalid search parameter in chain: ${currentResourceType}?${code}`);
+  }
+  let targetType: string;
+  if (searchParam.target?.length === 1) {
+    targetType = searchParam.target[0];
+  } else if (searchParam.target?.includes(modifier as ResourceType)) {
+    targetType = modifier;
+  } else {
+    throw new Error(`Unable to identify next resource type for search parameter: ${currentResourceType}?${code}`);
+  }
+  const implementation = getSearchParameterImplementation(currentResourceType, searchParam);
+  if (implementation.searchStrategy !== 'column') {
+    throw new Error(`Invalid search parameter in chain: ${currentResourceType}?${code}`);
+  }
+  return { originType: currentResourceType, targetType, code, implementation, direction: Direction.FORWARD };
+}
+
+function parseReverseChainLink(param: string, targetResourceType: string): ChainedSearchLink {
+  const [, resourceType, code] = splitN(param, ':', 3);
+  const searchParam = getSearchParameter(resourceType, code);
+  if (!searchParam) {
+    throw new Error(`Invalid search parameter in chain: ${resourceType}?${code}`);
+  } else if (!searchParam.target?.includes(targetResourceType as ResourceType)) {
+    throw new Error(
+      `Invalid reverse chain link: search parameter ${resourceType}?${code} does not refer to ${targetResourceType}`
+    );
+  }
+  const implementation = getSearchParameterImplementation(resourceType, searchParam);
+  if (implementation.searchStrategy !== 'column') {
+    throw new Error(`Invalid search parameter in chain: ${resourceType}?${code}`);
+  }
+  return {
+    originType: targetResourceType,
+    targetType: resourceType,
+    code,
+    implementation,
+    direction: Direction.REVERSE,
+  };
+}
+
+function splitChainedSearch(chain: string): string[] {
+  const params: string[] = [];
+  while (chain) {
+    const peek = chain.slice(0, 5);
+    if (peek === '_has:') {
+      const resourceTypeDelim = chain.indexOf(':', 5);
+      const codeDelim = chain.indexOf(':', resourceTypeDelim + 1);
+      if (resourceTypeDelim < 0 || resourceTypeDelim >= codeDelim) {
+        throw new Error('Invalid search chain: ' + chain);
+      }
+      params.push(chain.slice(0, codeDelim));
+      chain = chain.slice(codeDelim + 1);
+    } else {
+      let nextDot = chain.indexOf('.');
+      if (nextDot === -1) {
+        nextDot = chain.length;
+      }
+      params.push(chain.slice(0, nextDot));
+      chain = chain.slice(nextDot + 1);
+    }
+  }
+  return params;
+}
