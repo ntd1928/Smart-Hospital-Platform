@@ -22,71 +22,12 @@ export function initBinaryStorage(type?: string): void {
   }
 }
 
-// NOTE: temporary workaround
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import { normalizeErrorString } from '@medplum/core';
-// import type { Binary } from '@medplum/fhirtypes';
-// import { S3Storage } from '../cloud/aws/storage';
-// import { getConfig } from '../config/loader';
-// import { getLogger } from '../logger';
-// import type { PresignedUrlOptions } from './base';
-// import { FileSystemStorage } from './filesystem';
-// import { generatePresignedUrl } from './presign';
-// import type { BinaryStorage } from './types';
-// 
-// let binaryStorage: BinaryStorage | undefined = undefined;
-// 
-// export function initBinaryStorage(type?: string): void {
-//   if (type?.startsWith('s3:')) {
-//     binaryStorage = new S3Storage(type.replace('s3:', ''));
-//   } else if (type?.startsWith('file:')) {
-//     binaryStorage = new FileSystemStorage(type.replace('file:', ''));
-//   } else {
-//     binaryStorage = undefined;
-//   }
-// }
-
 export function getBinaryStorage(): BinaryStorage {
   if (!binaryStorage) {
     throw new Error('Binary storage not initialized');
   }
   return binaryStorage;
 }
-
-// NOTE: temporary workaround
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import { normalizeErrorString } from '@medplum/core';
-// import type { Binary } from '@medplum/fhirtypes';
-// import { S3Storage } from '../cloud/aws/storage';
-// import { getConfig } from '../config/loader';
-// import { getLogger } from '../logger';
-// import type { PresignedUrlOptions } from './base';
-// import { FileSystemStorage } from './filesystem';
-// import { generatePresignedUrl } from './presign';
-// import type { BinaryStorage } from './types';
-// 
-// let binaryStorage: BinaryStorage | undefined = undefined;
-// 
-// export function initBinaryStorage(type?: string): void {
-//   if (type?.startsWith('s3:')) {
-//     binaryStorage = new S3Storage(type.replace('s3:', ''));
-//   } else if (type?.startsWith('file:')) {
-//     binaryStorage = new FileSystemStorage(type.replace('file:', ''));
-//   } else {
-//     binaryStorage = undefined;
-//   }
-// }
-// 
-// export function getBinaryStorage(): BinaryStorage {
-//   if (!binaryStorage) {
-//     throw new Error('Binary storage not initialized');
-//   }
-//   return binaryStorage;
-// }
 
 /**
  * Deletes stored objects for expunged Binary resources.
@@ -112,4 +53,17 @@ export async function deleteBinaryStorageObjects(storageKeys: string[]): Promise
   }
 }
 
-// TODO: implement remaining handlers
+export async function getPresignedUrl(binary: Binary, opts?: PresignedUrlOptions): Promise<string> {
+  const config = getConfig();
+
+  if (config.storageBaseUrl.startsWith(config.baseUrl)) {
+    // If the storage base URL is the same as the FHIR base URL, generate a presigned URL
+    // This URL will be handled by the built-in storage handler
+    // See packages/server/src/storage/routes.ts
+    return generatePresignedUrl(binary, opts);
+  } else {
+    // Otherwise, return the presigned URL from the storage backend
+    // This URL will be handled by the storage backend (e.g., S3, Azure Blob Storage, etc.)
+    return getBinaryStorage().getPresignedUrl(binary, opts);
+  }
+}
