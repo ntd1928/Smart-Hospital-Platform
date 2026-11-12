@@ -123,46 +123,9 @@ export function buildTokenColumns(
   columns[impl.sortColumnName] = truncateTextColumn(sortColumnValue);
 }
 
-// NOTE: temporary workaround
 function addHashedToken(tokenSet: Set<string>, token: string): void {
   tokenSet.add(hashTokenColumnValue(token));
 }
-
-// old implementation, keep for reference
-//       if (value) {
-//         // [parameter]=[system]|[code]
-//         addHashedToken(tokens, prefix + system + DELIM + value);
-//       }
-//     }
-// 
-//     if (value) {
-//       sortColumnValue = sortColumnValue && sortColumnValue.localeCompare(value) <= 0 ? sortColumnValue : value;
-// 
-//       // [parameter]=[code]
-//       addHashedToken(tokens, prefix + DELIM + value);
-// 
-//       if (!system) {
-//         // [parameter]=|[code]
-//         addHashedToken(tokens, prefix + NULL_SYSTEM + DELIM + value);
-//       }
-//     }
-//   }
-// 
-//   if (options?.paddingConfig) {
-//     const paddingElement = getPaddingElement(options.paddingConfig);
-//     if (paddingElement) {
-//       tokens.add(paddingElement);
-//     }
-//   }
-// 
-//   columns[impl.tokenColumnName] = Array.from(tokens);
-//   columns[impl.textSearchColumnName] = Array.from(textSearchTokens);
-//   columns[impl.sortColumnName] = truncateTextColumn(sortColumnValue);
-// }
-// 
-// function addHashedToken(tokenSet: Set<string>, token: string): void {
-//   tokenSet.add(hashTokenColumnValue(token));
-// }
 
 export function hashTokenColumnValue(value: string): string {
   return v5(value, NIL);
@@ -204,7 +167,6 @@ export function addTokenColumnsOrderBy(
   selectQuery.orderBy(new Column(undefined, impl.sortColumnName), sortRule.descending);
 }
 
-// TODO: add logging
 export function buildTokenColumnsSearchFilter(
   resourceType: ResourceType,
   tableName: string,
@@ -297,48 +259,6 @@ export function buildTokenColumnsSearchFilter(
     }
   }
 }
-
-// old implementation, keep for reference
-//         const cond = new TypedCondition(
-//           new Column(tableName, impl.tokenColumnName),
-//           'ARRAY_OVERLAPS',
-//           hashTokenColumnValue(filter.code),
-//           'UUID[]'
-//         );
-//         if (!shouldSearchParameterExist(filter.operator, filter.value)) {
-//           return new Negation(cond);
-//         }
-//         return cond;
-//       }
-// 
-//       if (shouldSearchParameterExist(filter.operator, filter.value)) {
-//         return new TypedCondition(new Column(tableName, impl.tokenColumnName), 'ARRAY_NOT_EMPTY', undefined, 'UUID[]');
-//       } else {
-//         return new TypedCondition(new Column(tableName, impl.tokenColumnName), 'ARRAY_EMPTY', undefined, 'UUID[]');
-//       }
-//     }
-//     case FhirOperator.IN:
-//     case FhirOperator.NOT_IN:
-//     case FhirOperator.STARTS_WITH:
-//     case FhirOperator.GREATER_THAN:
-//     case FhirOperator.LESS_THAN:
-//     case FhirOperator.GREATER_THAN_OR_EQUALS:
-//     case FhirOperator.LESS_THAN_OR_EQUALS:
-//     case FhirOperator.STARTS_AFTER:
-//     case FhirOperator.ENDS_BEFORE:
-//     case FhirOperator.APPROXIMATELY:
-//     case FhirOperator.IDENTIFIER:
-//     case FhirOperator.ITERATE:
-//     case FhirOperator.ABOVE:
-//     case FhirOperator.BELOW:
-//     case FhirOperator.OF_TYPE:
-//       throw new OperationOutcomeError(invalidSearchOperator(filter.operator, param.id ?? param.code));
-//     default: {
-//       filter.operator satisfies never;
-//       throw new OperationOutcomeError(invalidSearchOperator(filter.operator, param.id ?? param.code));
-//     }
-//   }
-// }
 
 export const TokenQueryOperators = [
   FhirOperator.TEXT,
