@@ -164,53 +164,6 @@ export class HumanNameTable extends LookupTable {
   }
 }
 
-// TODO: add logging
-// old implementation, keep for reference
-//   }
-// 
-//   async batchIndexResources<T extends Resource>(
-//     client: PgQueryable,
-//     resources: WithId<T>[],
-//     create: boolean,
-//     resourceBatchSize?: number
-//   ): Promise<void> {
-//     if (!resources[0] || !HumanNameTable.hasHumanName(resources[0].resourceType)) {
-//       return;
-//     }
-// 
-//     await super.batchIndexResources(client, resources, create, resourceBatchSize);
-//   }
-// 
-//   /**
-//    * Deletes the resource from the lookup table.
-//    * @param client - The database client.
-//    * @param resource - The resource to delete.
-//    */
-//   async deleteValuesForResource(client: PgQueryable, resource: Resource): Promise<void> {
-//     if (!HumanNameTable.hasHumanName(resource.resourceType)) {
-//       return;
-//     }
-// 
-//     const tableName = this.getTableName();
-//     const resourceId = resource.id;
-//     await new DeleteQuery(tableName).where('resourceId', '=', resourceId).execute(client);
-//   }
-// 
-//   /**
-//    * Purges resources of the specified type that were last updated before the specified date.
-//    * This is only available to the system and super admin accounts.
-//    * @param client - The database client.
-//    * @param resourceType - The FHIR resource type.
-//    * @param before - The date before which resources should be purged.
-//    */
-//   async purgeValuesBefore(client: PgQueryable, resourceType: ResourceType, before: string): Promise<void> {
-//     if (!HumanNameTable.hasHumanName(resourceType)) {
-//       return;
-//     }
-//     await super.purgeValuesBefore(client, resourceType, before);
-//   }
-// }
-
 /**
  * Returns a string representation of the human name for indexing.
  *
@@ -247,74 +200,6 @@ export function getNameString(name: HumanName): string {
   return result;
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-//   /**
-//    * Deletes the resource from the lookup table.
-//    * @param client - The database client.
-//    * @param resource - The resource to delete.
-//    */
-//   async deleteValuesForResource(client: PgQueryable, resource: Resource): Promise<void> {
-//     if (!HumanNameTable.hasHumanName(resource.resourceType)) {
-//       return;
-//     }
-// 
-//     const tableName = this.getTableName();
-//     const resourceId = resource.id;
-//     await new DeleteQuery(tableName).where('resourceId', '=', resourceId).execute(client);
-//   }
-// 
-//   /**
-//    * Purges resources of the specified type that were last updated before the specified date.
-//    * This is only available to the system and super admin accounts.
-//    * @param client - The database client.
-//    * @param resourceType - The FHIR resource type.
-//    * @param before - The date before which resources should be purged.
-//    */
-//   async purgeValuesBefore(client: PgQueryable, resourceType: ResourceType, before: string): Promise<void> {
-//     if (!HumanNameTable.hasHumanName(resourceType)) {
-//       return;
-//     }
-//     await super.purgeValuesBefore(client, resourceType, before);
-//   }
-// }
-// 
-// /**
-//  * Returns a string representation of the human name for indexing.
-//  *
-//  * In previous versions, we simply used `formatHumanName(name)`.
-//  *
-//  * However, the FHIR spec indicates that the `text` field should be used for indexing.
-//  *
-//  * Quote:
-//  *
-//  *   "The given name parts may contain whitespace, though generally they don't.
-//  *    Initials may be used in place of the full name if that is all that is recorded.
-//  *    Systems that operate across cultures should generally rely on the text form for
-//  *    presentation and use the parts for index/search functionality. For this reason,
-//  *    applications SHOULD populate the text element for future robustness."
-//  *
-//  * @param name - The input human name.
-//  * @returns A string representation of the human name.
-//  */
-// export function getNameString(name: HumanName): string {
-//   let result = formatHumanName(name);
-// 
-//   if (name.text) {
-//     // Add unique tokens from the text field
-//     const resultTokens = getTokens(result);
-//     const textTokens = getTokens(name.text);
-//     for (const token of textTokens) {
-//       if (!resultTokens.has(token)) {
-//         result += ' ' + token;
-//         resultTokens.add(token);
-//       }
-//     }
-//   }
-// 
-//   return result;
-// }
-
 function getTokens(input: string): Set<string> {
   if (!input || typeof input !== 'string') {
     return new Set();
@@ -325,55 +210,6 @@ function getTokens(input: string): Set<string> {
   // Remove empty strings
   return new Set<string>(input.toLowerCase().split(/\s+/).filter(Boolean));
 }
-
-// old implementation, keep for reference
-// 
-// /**
-//  * Returns a string representation of the human name for indexing.
-//  *
-//  * In previous versions, we simply used `formatHumanName(name)`.
-//  *
-//  * However, the FHIR spec indicates that the `text` field should be used for indexing.
-//  *
-//  * Quote:
-//  *
-//  *   "The given name parts may contain whitespace, though generally they don't.
-//  *    Initials may be used in place of the full name if that is all that is recorded.
-//  *    Systems that operate across cultures should generally rely on the text form for
-//  *    presentation and use the parts for index/search functionality. For this reason,
-//  *    applications SHOULD populate the text element for future robustness."
-//  *
-//  * @param name - The input human name.
-//  * @returns A string representation of the human name.
-//  */
-// export function getNameString(name: HumanName): string {
-//   let result = formatHumanName(name);
-// 
-//   if (name.text) {
-//     // Add unique tokens from the text field
-//     const resultTokens = getTokens(result);
-//     const textTokens = getTokens(name.text);
-//     for (const token of textTokens) {
-//       if (!resultTokens.has(token)) {
-//         result += ' ' + token;
-//         resultTokens.add(token);
-//       }
-//     }
-//   }
-// 
-//   return result;
-// }
-// 
-// function getTokens(input: string): Set<string> {
-//   if (!input || typeof input !== 'string') {
-//     return new Set();
-//   }
-// 
-//   // Convert to lowercase
-//   // Split on whitespace
-//   // Remove empty strings
-//   return new Set<string>(input.toLowerCase().split(/\s+/).filter(Boolean));
-// }
 
 export function getHumanNameSortValue(
   names: (HumanName | undefined | null)[] | undefined,
@@ -411,61 +247,6 @@ export function getHumanNameSortValue(
   }
   return result;
 }
-
-// old implementation, keep for reference
-//     }
-//   }
-// 
-//   return result;
-// }
-// 
-// function getTokens(input: string): Set<string> {
-//   if (!input || typeof input !== 'string') {
-//     return new Set();
-//   }
-// 
-//   // Convert to lowercase
-//   // Split on whitespace
-//   // Remove empty strings
-//   return new Set<string>(input.toLowerCase().split(/\s+/).filter(Boolean));
-// }
-// 
-// export function getHumanNameSortValue(
-//   names: (HumanName | undefined | null)[] | undefined,
-//   searchParam: SearchParameter
-// ): string | undefined {
-//   let result: string | undefined;
-//   let resultPrecedence: number = Infinity;
-//   for (const name of names ?? EMPTY) {
-//     if (!name) {
-//       continue;
-//     }
-// 
-//     let candidate: string | undefined;
-//     if (searchParam.code === 'given') {
-//       candidate = formatGivenName(name);
-//     } else if (searchParam.code === 'family') {
-//       candidate = formatFamilyName(name);
-//     } else {
-//       candidate = getNameString(name);
-//     }
-// 
-//     if (!candidate) {
-//       continue;
-//     }
-// 
-//     const candidatePrecedence = UsePrecedence[name.use ?? ''] ?? MissingUsePrecedence;
-//     if (
-//       !result ||
-//       candidatePrecedence < resultPrecedence ||
-//       (candidatePrecedence === resultPrecedence && candidate.localeCompare(result) < 0)
-//     ) {
-//       result = candidate;
-//       resultPrecedence = candidatePrecedence;
-//     }
-//   }
-//   return result;
-// }
 
 const MissingUsePrecedence = 3;
 const UsePrecedence = {
