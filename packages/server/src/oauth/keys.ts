@@ -63,7 +63,6 @@ export interface MedplumAccessTokenClaims extends MedplumBaseClaims {
   email?: string;
 }
 
-// FIXME: handle error case properly
 export interface MedplumRefreshTokenClaims extends MedplumBaseClaims {
   /**
    * Refresh secret.
@@ -201,7 +200,6 @@ export function getJwks(): { keys: JWK[] } {
   return jwks;
 }
 
-// TODO: add logging
 /**
  * Returns the current signing key.
  * @param alg - Optional signing algorithm.  If not provided, the default signing key will be returned.
@@ -263,45 +261,6 @@ export function generateAccessToken(
   );
 }
 
-// old implementation, keep for reference
-//  * @param size - Size of the secret in bytes.  16 recommended for auth codes.  32 recommended for client and refresh secrets.
-//  * @returns Secure random string.
-//  */
-// export function generateSecret(size: number): string {
-//   return randomBytes(size).toString('hex');
-// }
-// 
-// /**
-//  * Generates an ID token JWT.
-//  * @param claims - The ID token claims.
-//  * @param tokenIssuer - Optional issuer override.
-//  * @returns A well-formed JWT that can be used as an ID token.
-//  */
-// export function generateIdToken(claims: MedplumIdTokenClaims, tokenIssuer?: string): Promise<string> {
-//   return generateJwt('1h', claims, tokenIssuer);
-// }
-// 
-// /**
-//  * Generates an access token JWT.
-//  * @param claims - The access token claims.
-//  * @param options - Optional parameters.
-//  * @param options.additionalClaims - Any additional custom claims.
-//  * @param options.lifetime - Access token duration.
-//  * @param options.issuer - Optional issuer override.
-//  * @returns A well-formed JWT that can be used as an access token.
-//  */
-// export function generateAccessToken(
-//   claims: MedplumAccessTokenClaims,
-//   options?: { additionalClaims?: Record<string, string | number>; lifetime?: string; issuer?: string }
-// ): Promise<string> {
-//   const duration = options?.lifetime ?? DEFAULT_ACCESS_LIFETIME;
-//   return generateJwt(
-//     duration,
-//     { aud: options?.issuer ?? issuer, ...claims, ...options?.additionalClaims },
-//     options?.issuer
-//   );
-// }
-
 /**
  * Generates a refresh token JWT.
  * @param claims - The refresh token claims.
@@ -352,7 +311,6 @@ async function generateJwt(exp: string, claims: JWTPayload, tokenIssuer = issuer
   return signedJwt.setExpirationTime(exp).sign(defaultSigningKey);
 }
 
-// TODO: refactor this later
 /**
  * Decodes and verifies a JWT.
  * @param token - The jwt token / bearer token.
@@ -374,71 +332,6 @@ export async function verifyJwt(
 
   return jwtVerify(token, getKeyForHeader, verifyOptions);
 }
-
-// old implementation, keep for reference
-//   claims: MedplumRefreshTokenClaims,
-//   lifetime?: string,
-//   tokenIssuer?: string
-// ): Promise<string> {
-//   const duration = lifetime ?? DEFAULT_REFRESH_LIFETIME;
-//   return generateJwt(duration, { aud: tokenIssuer ?? issuer, ...claims }, tokenIssuer);
-// }
-// 
-// /**
-//  * Generates a JWT.
-//  * @param exp - Expiration time resolved to a time span.
-//  * @param claims - The key/value pairs to include in the payload section.
-//  * @param tokenIssuer - Issuer for the generated token.
-//  * @returns Promise to generate and sign the JWT.
-//  */
-// async function generateJwt(exp: string, claims: JWTPayload, tokenIssuer = issuer): Promise<string> {
-//   if (!jsonWebKey || !defaultSigningKey || !tokenIssuer) {
-//     throw new Error('Signing key not initialized');
-//   }
-// 
-//   const regex = /^\d+[smhdwy]$/;
-//   if (!regex.test(exp)) {
-//     throw new Error('Invalid token duration');
-//   }
-// 
-//   const signedJwt = new SignJWT(claims)
-//     .setProtectedHeader({
-//       alg: jsonWebKey.alg ?? LEGACY_DEFAULT_ALG,
-//       kid: jsonWebKey.id,
-//       typ: 'JWT',
-//     })
-//     .setJti(randomUUID())
-//     .setIssuedAt()
-//     .setNotBefore(new Date())
-//     .setIssuer(tokenIssuer);
-//   const aud = claims.aud ?? (claims.client_id as string | undefined);
-//   if (aud) {
-//     signedJwt.setAudience(aud);
-//   }
-//   return signedJwt.setExpirationTime(exp).sign(defaultSigningKey);
-// }
-// 
-// /**
-//  * Decodes and verifies a JWT.
-//  * @param token - The jwt token / bearer token.
-//  * @param expectedIssuer - Issuer expected in the token.
-//  * @returns Returns the decoded claims on success.
-//  */
-// export async function verifyJwt(
-//   token: string,
-//   expectedIssuer = issuer
-// ): Promise<{ payload: JWTPayload; protectedHeader: JWSHeaderParameters }> {
-//   if (!expectedIssuer) {
-//     throw new Error('Signing key not initialized');
-//   }
-// 
-//   const verifyOptions: JWTVerifyOptions = {
-//     issuer: expectedIssuer,
-//     algorithms: [OAuthSigningAlgorithm.ES256, OAuthSigningAlgorithm.ES384, OAuthSigningAlgorithm.RS256],
-//   };
-// 
-//   return jwtVerify(token, getKeyForHeader, verifyOptions);
-// }
 
 /**
  * Returns a public key to verify a JWT.
