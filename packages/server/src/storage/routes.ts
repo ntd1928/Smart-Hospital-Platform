@@ -106,4 +106,23 @@ async function verifyAndLoadBinary(req: Request, res: Response, method: 'GET' | 
   return binary;
 }
 
-// TODO: implement remaining handlers
+function getPublicKey(): KeyObject {
+  cachedPublicKey ??= buildPublicKey();
+  return cachedPublicKey;
+}
+
+function buildPublicKey(): KeyObject {
+  const config = getConfig();
+  const signingKey = config.signingKey;
+  const passphrase = config.signingKeyPassphrase;
+  if (!signingKey || !passphrase) {
+    throw new Error('Signing key or passphrase is not configured');
+  }
+  return createPublicKey(
+    createPrivateKey({
+      key: signingKey,
+      format: 'pem',
+      passphrase: passphrase,
+    })
+  );
+}
