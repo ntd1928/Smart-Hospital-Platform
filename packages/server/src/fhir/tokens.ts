@@ -17,27 +17,6 @@ export interface Token {
   readonly value: string | undefined;
 }
 
-// TODO: validate input
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { TokensContext } from '@medplum/core';
-// import {
-//   convertToSearchableTokens,
-//   EMPTY,
-//   evalFhirPathTyped,
-//   getSearchParameterDetails,
-//   PropertyType,
-//   toTypedValue,
-// } from '@medplum/core';
-// import type { Resource, SearchParameter } from '@medplum/fhirtypes';
-// 
-// export interface Token {
-//   readonly code: string;
-//   readonly system: string | undefined;
-//   readonly value: string | undefined;
-// }
-
 export const TokenIndexTypes = {
   CASE_SENSITIVE: 'CASE_SENSITIVE',
   CASE_INSENSITIVE: 'CASE_INSENSITIVE',
@@ -101,51 +80,6 @@ export function getTokenIndexType(searchParam: SearchParameter, resourceType: st
   // So we can use a simple column on the resource type table.
   return undefined;
 }
-
-// TODO: refactor this later
-// old implementation, keep for reference
-// 
-//   const details = getSearchParameterDetails(resourceType, searchParam);
-// 
-//   if (!details.elementDefinitions?.length) {
-//     return undefined;
-//   }
-// 
-//   // Check for any "ContactPoint", "Identifier", "CodeableConcept", "Coding"
-//   // Any of those value types require the "Token" table for full system|value search semantics.
-//   // The common case is that the "type" property only has one value,
-//   // but we need to support arrays of types for the choice-of-type properties such as "value[x]".
-// 
-//   // Check for case-insensitive types first, as they are more specific than case-sensitive types
-//   for (const elementDefinition of details.elementDefinitions) {
-//     for (const type of elementDefinition.type ?? EMPTY) {
-//       if (type.code === PropertyType.ContactPoint) {
-//         return TokenIndexTypes.CASE_INSENSITIVE;
-//       }
-//     }
-//   }
-// 
-//   // In practice, search parameters covering an element definition with type  "ContactPoint"
-//   // are mutually exclusive from those covering "Identifier", "CodeableConcept", or "Coding" types,
-//   // but could technically be possible. A second set of nested for-loops with an early return should
-//   // be more efficient in the common case than always exhaustively looping through every
-//   // detail.elementDefinitions.type to see if "ContactPoint" is still to come.
-//   for (const elementDefinition of details.elementDefinitions) {
-//     for (const type of elementDefinition.type ?? EMPTY) {
-//       if (
-//         type.code === PropertyType.Identifier ||
-//         type.code === PropertyType.CodeableConcept ||
-//         type.code === PropertyType.Coding
-//       ) {
-//         return TokenIndexTypes.CASE_SENSITIVE;
-//       }
-//     }
-//   }
-// 
-//   // This is a "token" search parameter, but it is only "code", "string", or "boolean"
-//   // So we can use a simple column on the resource type table.
-//   return undefined;
-// }
 
 /**
  * Builds a list of zero or more tokens for a search parameter and resource.
