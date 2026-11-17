@@ -251,68 +251,6 @@ export interface Expression {
   buildSql(builder: SqlBuilder): void;
 }
 
-// old implementation, keep for reference
-//     sql.appendExpression(expression);
-//     if (expressionType) {
-//       sql.append(')::' + expressionType);
-//     }
-//     sql.append(')');
-//   },
-//   RANGE_OVERLAPS: (sql: SqlBuilder, column: Column, parameter: any, paramType?: string) => {
-//     sql.appendColumn(column);
-//     sql.append(' && ');
-//     sql.param(parameter);
-//     if (paramType) {
-//       sql.append('::' + paramType);
-//     }
-//   },
-//   RANGE_STRICTLY_RIGHT_OF: (sql: SqlBuilder, column: Column, parameter: any, paramType?: string) => {
-//     sql.appendColumn(column);
-//     sql.append(' >> ');
-//     sql.param(parameter);
-//     if (paramType) {
-//       sql.append('::' + paramType);
-//     }
-//   },
-//   RANGE_STRICTLY_LEFT_OF: (sql: SqlBuilder, column: Column, parameter: any, paramType?: string) => {
-//     sql.appendColumn(column);
-//     sql.append(' << ');
-//     sql.param(parameter);
-//     if (paramType) {
-//       sql.append('::' + paramType);
-//     }
-//   },
-// };
-// 
-// function simpleBinaryOperator(operator: string): OperatorFunc {
-//   return (sql: SqlBuilder, column: Column, parameter: any, _paramType?: string) => {
-//     sql.appendColumn(column);
-//     sql.append(` ${operator} `);
-//     sql.appendParameters(parameter, true);
-//   };
-// }
-// 
-// export function escapeLikeString(str: string): string {
-//   return str.replaceAll(/[\\_%]/g, (c) => '\\' + c);
-// }
-// 
-// function formatTsquery(filter: string | undefined): string | undefined {
-//   if (!filter) {
-//     return undefined;
-//   }
-// 
-//   const noPunctuation = filter.replaceAll(/[^\p{Letter}\p{Number}-]/gu, ' ').trim();
-//   if (!noPunctuation) {
-//     return undefined;
-//   }
-// 
-//   return noPunctuation.replaceAll(/\s+/g, ':* & ') + ':*';
-// }
-// 
-// export interface Expression {
-//   buildSql(builder: SqlBuilder): void;
-// }
-
 abstract class Executable implements Expression {
   buildSql(_builder: SqlBuilder): void {
     throw new Error('Method not implemented');
@@ -848,53 +786,6 @@ export interface CTE {
   recursive?: boolean;
 }
 
-// old implementation, keep for reference
-//   return new OperationOutcomeError(normalizeOperationOutcome(err), err);
-// }
-// 
-// abstract class BaseQuery extends Executable {
-//   readonly actualTableName: string;
-//   readonly predicate: Conjunction;
-//   explain: boolean | string[] = false;
-// 
-//   constructor(tableName: string) {
-//     super();
-//     this.actualTableName = tableName;
-//     this.predicate = new Conjunction([]);
-//   }
-// 
-//   /**
-//    * @returns - the table name to be used in the SQL query.
-//    * This is the alias if provided, otherwise the actual table name.
-//    */
-//   get effectiveTableName(): string {
-//     return this.actualTableName;
-//   }
-// 
-//   whereExpr(expression: Expression): this {
-//     this.predicate.whereExpr(expression);
-//     return this;
-//   }
-// 
-//   where(column: Column | string, operator?: keyof typeof Operator, value?: any, type?: string): this {
-//     this.predicate.where(getColumn(column, this.actualTableName), operator, value, type);
-//     return this;
-//   }
-// 
-//   protected buildConditions(sql: SqlBuilder): void {
-//     if (this.predicate.expressions.length > 0) {
-//       sql.append(' WHERE ');
-//       sql.appendExpression(this.predicate);
-//     }
-//   }
-// }
-// 
-// export interface CTE {
-//   name: string;
-//   expr: Expression;
-//   recursive?: boolean;
-// }
-
 export class SelectQuery extends BaseQuery {
   readonly innerQuery?: BaseQuery | Union | ValuesQuery;
   readonly distinctOns: Column[];
@@ -1127,7 +1018,6 @@ export class SelectQuery extends BaseQuery {
   }
 }
 
-// TODO: validate input
 export class ArraySubquery implements Expression {
   private readonly filter: Expression;
   private readonly column: Column;
@@ -1227,4 +1117,364 @@ export class UpdateQuery extends BaseQuery {
   }
 }
 
-// TODO: implement remaining handlers
+export class InsertQuery extends BaseQuery {
+  private readonly values?: Record<string, any>[];
+  private readonly query?: SelectQuery;
+  private readonly queryColumns?: string[];
+  private returnColumns?: string[];
+  private conflictColumns?: string[];
+  private conflictCondition?: Condition;
+  private ignoreConflict?: boolean;
+
+  constructor(tableName: string, values: Record<string, any>[] | SelectQuery, queryColumns?: string[]) {
+    super(tableName);
+    if (Array.isArray(values)) {
+      this.values = values;
+      if (queryColumns?.length) {
+        throw new Error('InsertQuery queryColumns are only valid for INSERT ... SELECT');
+      }
+    } else {
+      this.query = values;
+      this.queryColumns = queryColumns;
+    }
+  }
+
+  mergeOnConflict(columns?: string[], where?: Condition): this {
+    this.conflictColumns = columns ?? ['id'];
+    if (where) {
+      this.conflictCondition = where;
+    }
+    return this;
+  }
+
+  ignoreOnConflict(): this {
+    this.ignoreConflict = true;
+    return this;
+  }
+
+  returnColumn(column: Column | string): this {
+    this.returnColumns = append(this.returnColumns, column instanceof Column ? column.effectiveColumnName : column);
+    return this;
+  }
+
+  buildSql(sql: SqlBuilder): void {
+    sql.append('INSERT INTO ');
+    sql.appendIdentifier(this.actualTableName);
+    if (this.values) {
+      const columnNames = Object.keys(this.values[0]);
+      this.appendColumns(sql, columnNames);
+      this.appendAllValues(sql, columnNames);
+    } else {
+      if (this.queryColumns?.length) {
+        this.appendColumns(sql, this.queryColumns);
+      }
+      this.appendSubquery(sql);
+    }
+    this.appendMerge(sql);
+    if (this.returnColumns) {
+      sql.append(` RETURNING ${this.returnColumns.join(', ')}`);
+    }
+  }
+
+  private appendColumns(sql: SqlBuilder, columnNames: string[]): void {
+    sql.append(' (');
+    let first = true;
+    for (const columnName of columnNames) {
+      if (!first) {
+        sql.append(', ');
+      }
+      sql.appendIdentifier(columnName);
+      first = false;
+    }
+    sql.append(')');
+  }
+
+  private appendAllValues(sql: SqlBuilder, columnNames: string[]): void {
+    if (!this.values) {
+      return;
+    }
+
+    for (let i = 0; i < this.values.length; i++) {
+      if (i === 0) {
+        sql.append(' VALUES ');
+      } else {
+        sql.append(', ');
+      }
+      this.appendValues(sql, columnNames, this.values[i]);
+    }
+  }
+
+  private appendSubquery(sql: SqlBuilder): void {
+    if (!this.query) {
+      return;
+    }
+    sql.append(' ');
+    sql.appendExpression(this.query);
+  }
+
+  private appendValues(sql: SqlBuilder, columnNames: string[], values: Record<string, any>): void {
+    sql.append(' (');
+    let first = true;
+    for (const columnName of columnNames) {
+      if (!first) {
+        sql.append(', ');
+      }
+      sql.param(values[columnName]);
+      first = false;
+    }
+    sql.append(')');
+  }
+
+  private appendMerge(sql: SqlBuilder): void {
+    if (this.ignoreConflict) {
+      sql.append(` ON CONFLICT DO NOTHING`);
+      return;
+    } else if (!this.conflictColumns?.length || !this.values) {
+      return;
+    }
+
+    sql.append(` ON CONFLICT (`);
+    sql.append(this.conflictColumns.map((c) => '"' + c + '"').join(', '));
+    sql.append(`)`);
+    if (this.conflictCondition) {
+      sql.append(' WHERE ');
+      sql.appendExpression(this.conflictCondition);
+    }
+    sql.append(` DO UPDATE SET `);
+
+    const columns = Object.keys(this.values[0]);
+    let first = true;
+    for (const columnName of columns) {
+      if (this.conflictColumns.includes(columnName)) {
+        continue;
+      }
+      if (!first) {
+        sql.append(', ');
+      }
+      sql.appendIdentifier(columnName);
+      sql.append('= EXCLUDED.');
+      sql.appendIdentifier(columnName);
+      first = false;
+    }
+  }
+
+  async execute(conn: PgQueryable): Promise<any[]> {
+    if (!this.values?.length) {
+      return [];
+    }
+    return super.execute(conn);
+  }
+}
+
+export class DeleteQuery extends BaseQuery {
+  usingTables?: string[];
+  private returningColumns?: Column[];
+
+  using(...tableNames: string[]): this {
+    for (const table of tableNames) {
+      this.usingTables = append(this.usingTables, table);
+    }
+    return this;
+  }
+
+  returning(column: Column | string): this {
+    this.returningColumns ??= [];
+    this.returningColumns.push(getColumn(column, this.actualTableName));
+    return this;
+  }
+
+  buildSql(sql: SqlBuilder): void {
+    sql.append('DELETE FROM ');
+    sql.appendIdentifier(this.actualTableName);
+
+    if (this.usingTables) {
+      sql.append(' USING ');
+      let first = true;
+      for (const tableName of this.usingTables) {
+        if (!first) {
+          sql.append(', ');
+        }
+        sql.appendIdentifier(tableName);
+        first = false;
+      }
+    }
+
+    this.buildConditions(sql);
+    if (this.returningColumns?.length) {
+      sql.append(' RETURNING ');
+      let first = true;
+      for (const column of this.returningColumns) {
+        if (!first) {
+          sql.append(', ');
+        }
+        sql.appendColumn(column);
+        first = false;
+      }
+    }
+  }
+}
+
+export class ValuesQuery implements Expression {
+  readonly tableName: string;
+  readonly columnNames: string[];
+  readonly rows: any[][];
+  constructor(tableName: string, columnNames: string[], rows: any[][]) {
+    this.tableName = tableName;
+    this.columnNames = columnNames;
+    this.rows = rows;
+  }
+
+  buildSql(builder: SqlBuilder): void {
+    /*
+    Since a VALUES expression has a special alias format of "tableName"("columnName"),
+    wrap its sql with SELECT * FROM (VALUES ...) AS "tableName"("columnName") for compatibility
+    other query builders that may include a ValuesQuery:
+
+    SELECT * FROM (VALUES
+      ('val1'),
+		  ('val2'),
+		  ('val3'),
+    ) AS "values"("val")
+    */
+
+    builder.append('SELECT * FROM (VALUES');
+    for (let r = 0; r < this.rows.length; r++) {
+      builder.append(r === 0 ? '(' : ',(');
+      for (let v = 0; v < this.rows[r].length; v++) {
+        builder.append(v === 0 ? '' : ',');
+        builder.param(this.rows[r][v]);
+      }
+      builder.append(')');
+    }
+    builder.append(') AS ');
+    builder.appendIdentifier(this.tableName);
+    builder.append('(');
+    for (let c = 0; c < this.columnNames.length; c++) {
+      builder.append(c === 0 ? '' : ',');
+      builder.appendIdentifier(this.columnNames[c]);
+    }
+    builder.append(')');
+  }
+}
+
+function getColumn(column: Column | string, defaultTableName?: string): Column {
+  if (typeof column === 'string') {
+    return new Column(defaultTableName, column);
+  } else {
+    return column;
+  }
+}
+
+export function periodToRangeString(period: Period): string | undefined {
+  if (period.start && period.end) {
+    return `[${period.start},${period.end}]`;
+  }
+  if (period.start) {
+    return `[${period.start},]`;
+  }
+  if (period.end) {
+    return `[,${period.end}]`;
+  }
+  return undefined;
+}
+
+export interface SqlFunctionDefinition {
+  readonly name: string;
+  readonly createQuery: string;
+}
+
+/**
+ * WARNING: Custom SQL functions should be avoided unless absolutely necessary.
+ *
+ * This function is necessary since the postgres `array_to_string` function is not IMMUTABLE,
+ * but only IMMUTABLE functions can be used in index expressions.
+ */
+export const TokenArrayToTextFn: SqlFunctionDefinition = {
+  name: 'token_array_to_text',
+  createQuery: `CREATE FUNCTION token_array_to_text(text[])
+    RETURNS text LANGUAGE sql IMMUTABLE
+    AS $function$SELECT e'\x03'||array_to_string($1, e'\x03')||e'\x03'$function$`,
+};
+
+export const MedplumUnaccentFn: SqlFunctionDefinition = {
+  name: 'medplum_unaccent',
+  createQuery: `CREATE FUNCTION medplum_unaccent(text)
+    RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
+    AS $function$SELECT public.unaccent('public.unaccent', normalize($1, NFC))$function$`,
+};
+
+export function isValidPostgresIdentifier(identifier: string): boolean {
+  return /^\w+$/.test(identifier);
+}
+
+export function replaceNullWithUndefinedInRows(rows: any[]): void {
+  for (const row of rows) {
+    for (const k of Object.keys(row)) {
+      row[k] ??= undefined;
+    }
+  }
+}
+
+export function getSearchParamColumnType(impl: ColumnSearchParameterImplementation): string {
+  let baseColumnType: string;
+  switch (impl.type) {
+    case SearchParameterType.UUID:
+      baseColumnType = 'UUID';
+      break;
+    case SearchParameterType.BOOLEAN:
+      baseColumnType = 'BOOLEAN';
+      break;
+    case SearchParameterType.DATE:
+      baseColumnType = 'DATE';
+      break;
+    case SearchParameterType.DATETIME:
+      baseColumnType = 'TIMESTAMPTZ';
+      break;
+    case SearchParameterType.NUMBER:
+    case SearchParameterType.QUANTITY:
+      if ('columnName' in impl && impl.columnName === 'priorityOrder') {
+        baseColumnType = 'INTEGER';
+      } else {
+        baseColumnType = 'DOUBLE PRECISION';
+      }
+      break;
+    default:
+      baseColumnType = 'TEXT';
+  }
+  return impl.array ? baseColumnType + '[]' : baseColumnType;
+}
+
+// PostgreSQL btree index entries have a maximum size of 2704 bytes. The index tuple includes
+// a few bytes of overhead on top of the column data, but we use a more conservative limit
+// of 2048 bytes for the data payload to stay well within the btree maximum.
+export const MAX_INDEX_DATA_BYTES = 2048;
+const truncationEncoder = new TextEncoder();
+const truncationDecoder = new TextDecoder();
+const truncationBuffer = new Uint8Array(MAX_INDEX_DATA_BYTES);
+
+/**
+ * Apply a maximum string length to ensure the value can be stored in a btree-indexed column.
+ * Uses {@link TextEncoder.encodeInto} to write the longest valid UTF-8 prefix that fits
+ * within the byte limit, avoiding both partial multi-byte characters and unnecessarily
+ * aggressive truncation.
+ * @param value - The column value to truncate.
+ * @returns The possibly truncated column value.
+ */
+export function truncateTextColumn(value: string | null | undefined): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+
+  if (truncationEncoder.encode(value).length <= MAX_INDEX_DATA_BYTES) {
+    return value;
+  }
+
+  // encodeInto writes as many complete UTF-8 characters as fit in the buffer,
+  // never producing a partial multi-byte sequence.
+  const { written } = truncationEncoder.encodeInto(value, truncationBuffer);
+  return truncationDecoder.decode(truncationBuffer.subarray(0, written));
+}
+
+export function isPoolClient(client: PgQueryable): client is PoolClient {
+  return 'release' in client && typeof client.release === 'function';
+}
