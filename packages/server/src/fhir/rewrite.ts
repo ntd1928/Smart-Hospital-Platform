@@ -51,55 +51,6 @@ export async function rewriteAttachments<T>(mode: RewriteMode, repo: Repository,
   return new Rewriter(mode, repo).rewriteValue(input);
 }
 
-// FIXME: check null values
-// old implementation, keep for reference
-// import type { Repository } from './repo';
-// 
-// /**
-//  * The target type of the attachment rewrite.
-//  */
-// export const RewriteMode = {
-//   /**
-//    * Rewrite the attachment URL to a presigned URL.
-//    *
-//    * Attachment URLs are only rewritten if the provided repository
-//    * has access to the underlying Binary resource.  If not, then the
-//    * URL is left as is.
-//    *
-//    * Example: https://storage.medplum.com/binary/123/456?Signature=...
-//    */
-//   PRESIGNED_URL: 'PRESIGNED_URL',
-// 
-//   /**
-//    * Rewrite the attachment URL to a canonical FHIR reference string.
-//    *
-//    * No access checks are performed.  The URL is always rewritten to reference form.
-//    *
-//    * Example: Binary/11feac5b-b5b7-4d5d-a416-0d64c194dac0
-//    */
-//   REFERENCE: 'REFERENCE',
-// } as const;
-// export type RewriteMode = (typeof RewriteMode)[keyof typeof RewriteMode];
-// 
-// /**
-//  * Rewrites an object to replace any attachment references with signed URLs.
-//  *
-//  * Uses the repository to verify that the referenced resources exist and that
-//  * the current user has permission to read them.
-//  * @param mode - The mode to use when rewriting the attachments.
-//  * @param repo - The repository configured for the current user.
-//  * @param input - The input value (object, array, or primitive).
-//  * @returns The rewritten value.
-//  */
-// export async function rewriteAttachments<T>(mode: RewriteMode, repo: Repository, input: T): Promise<T> {
-//   // Rewriting rebuilds the whole object graph and awaits once per property, which most resources
-//   // do not need. The result may therefore be the input itself: callers that mutate it must copy.
-//   if (!containsBinaryUrl(input)) {
-//     return input;
-//   }
-//   return new Rewriter(mode, repo).rewriteValue(input);
-// }
-
 /**
  * Determines whether a value contains any attachment URL that {@link Rewriter} would rewrite.
  *
@@ -136,63 +87,6 @@ function containsBinaryUrl(input: unknown): boolean {
 
   return false;
 }
-
-// FIXME: check null values
-// old implementation, keep for reference
-//  * Rewrites an object to replace any attachment references with signed URLs.
-//  *
-//  * Uses the repository to verify that the referenced resources exist and that
-//  * the current user has permission to read them.
-//  * @param mode - The mode to use when rewriting the attachments.
-//  * @param repo - The repository configured for the current user.
-//  * @param input - The input value (object, array, or primitive).
-//  * @returns The rewritten value.
-//  */
-// export async function rewriteAttachments<T>(mode: RewriteMode, repo: Repository, input: T): Promise<T> {
-//   // Rewriting rebuilds the whole object graph and awaits once per property, which most resources
-//   // do not need. The result may therefore be the input itself: callers that mutate it must copy.
-//   if (!containsBinaryUrl(input)) {
-//     return input;
-//   }
-//   return new Rewriter(mode, repo).rewriteValue(input);
-// }
-// 
-// /**
-//  * Determines whether a value contains any attachment URL that {@link Rewriter} would rewrite.
-//  *
-//  * Must mirror the property and `Binary` handling in `Rewriter.rewriteValue`: a false negative
-//  * here silently skips a rewrite.
-//  * @param input - The input value (object, array, or primitive).
-//  * @returns True if the value contains at least one binary URL.
-//  */
-// function containsBinaryUrl(input: unknown): boolean {
-//   if (input === null || typeof input !== 'object') {
-//     return false;
-//   }
-// 
-//   if (Array.isArray(input)) {
-//     return input.some(containsBinaryUrl);
-//   }
-// 
-//   if ((input as Resource).resourceType === 'Binary') {
-//     return false;
-//   }
-// 
-//   for (const key of Object.keys(input)) {
-//     const value = (input as Record<string, unknown>)[key];
-//     if ((key === 'url' || key === 'path') && typeof value === 'string') {
-//       // Extensions put a canonical URL on every element, so test for an actual binary
-//       // rather than for the presence of a `url` property.
-//       if (normalizeBinaryUrl(value).id) {
-//         return true;
-//       }
-//     } else if (containsBinaryUrl(value)) {
-//       return true;
-//     }
-//   }
-// 
-//   return false;
-// }
 
 /**
  * The Rewriter class rewrites attachments in a resource.
@@ -318,70 +212,6 @@ class Rewriter {
     return getPresignedUrl(binary);
   }
 }
-
-// old implementation, keep for reference
-//     }
-// 
-//     return [key, await this.rewriteValue(value)];
-//   }
-// 
-//   /**
-//    * Tries to rewrite an attachment URL property.
-//    * If successful, returns the rewritten URL.
-//    * Otherwise, returns undefined.
-//    * @param keyValue - The key/value pair to rewrite.
-//    * @param keyValue."0" - The key.
-//    * @param keyValue."1" - The value.
-//    * @returns The rewritten URL or undefined.
-//    */
-//   async rewriteAttachmentUrl([key, value]: [string, any]): Promise<string | boolean | undefined> {
-//     if ((key !== 'url' && key !== 'path') || typeof value !== 'string') {
-//       // Not a URL property or not a string value.
-//       return undefined;
-//     }
-// 
-//     const { id, versionId } = normalizeBinaryUrl(value);
-//     if (!id) {
-//       // Not a binary URL.
-//       return value;
-//     }
-// 
-//     let result = this.cache[value];
-//     if (!result) {
-//       if (this.mode === RewriteMode.REFERENCE) {
-//         // Return the canononical reference string.
-//         result = `Binary/${id}`;
-//       } else {
-//         // Try to return the presigned URL
-//         result = await this.getAttachmentPresignedUrl(id, versionId);
-//       }
-//       this.cache[value] = result;
-//     }
-//     return result;
-//   }
-// 
-//   /**
-//    * Tries to generate a presigned URL for the binary.
-//    * @param id - The binary ID.
-//    * @param versionId - Optional binary version ID.
-//    * @returns The attachment presigned URL.
-//    */
-//   async getAttachmentPresignedUrl(id: string, versionId?: string): Promise<string> {
-//     let binary: Binary;
-//     try {
-//       if (versionId) {
-//         binary = await this.repo.readVersion<Binary>('Binary', id, versionId);
-//       } else {
-//         binary = await this.repo.readResource<Binary>('Binary', id);
-//       }
-//     } catch (err: any) {
-//       getLogger().debug('Error reading binary to generate presigned URL', err);
-//       return `Binary/${id}`;
-//     }
-// 
-//     return getPresignedUrl(binary);
-//   }
-// }
 
 /**
  * Normalizes a binary URL to a binary ID and version ID.
