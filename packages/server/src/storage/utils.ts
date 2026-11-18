@@ -83,4 +83,33 @@ export function checkFileMetadata(filename: string | undefined, contentType: str
   }
 }
 
-// TODO: implement remaining handlers
+/**
+ * Checks if the file extension is blocked.
+ * @param filename - The input filename.
+ * @returns True if the filename has a blocked file extension.
+ */
+function checkFileExtension(filename: string | undefined): boolean {
+  if (filename) {
+    const lower = filename.toLowerCase();
+    for (const ext of BLOCKED_FILE_EXTENSIONS) {
+      if (lower.endsWith(ext)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Checks if the content type is blocked.
+ * @param contentType - The input content type.
+ * @returns True if the content type is blocked.
+ */
+function checkContentType(contentType: string | undefined): boolean {
+  if (contentType) {
+    return BLOCKED_CONTENT_TYPES.includes(contentType.toLowerCase());
+  }
+
+  return false;
+}
