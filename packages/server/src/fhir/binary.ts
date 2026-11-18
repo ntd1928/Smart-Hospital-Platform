@@ -87,47 +87,6 @@ async function handleBinaryWriteRequest(req: Request, res: Response): Promise<vo
   await sendFhirResponse(req, res, create ? created : allOk, binary);
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-//     binarySource = str;
-// 
-//     let body: any;
-//     try {
-//       // The binary handler does *not* use Express body-parser in order to support raw binary data.
-//       // Therefore, we need to manually parse the body stream as JSON.
-//       body = JSON.parse(str);
-//     } catch (err) {
-//       // If the JSON is invalid, then it is not eligible for the special case.
-//       getLogger().debug('Invalid JSON', { error: err });
-//     }
-// 
-//     if (isResource(body, 'Binary') && (!id || body.id === id)) {
-//       // Special case where the content is actually a Binary resource.
-//       // From the spec: https://hl7.org/fhir/R4/binary.html#rest
-//       //
-//       // """
-//       //   When binary data is written to the server (create/update - POST or PUT),
-//       //   the data is accepted as is and treated as the content of a Binary,
-//       //   including when the content type is "application/fhir+xml" or "application/fhir+json",
-//       //   except for the special case where the content is actually a Binary resource.
-//       // """
-//       const resource = body as Binary;
-//       const binary = await (create ? repo.createResource(resource) : repo.updateResource(resource));
-//       await sendFhirResponse(req, res, create ? created : allOk, binary);
-//       return;
-//     }
-//   }
-// 
-//   const binary = await uploadBinaryData(repo, binarySource, {
-//     id,
-//     contentType,
-//     filename: req.query['_filename'] as string | undefined,
-//     securityContext: req.get('X-Security-Context'),
-//   });
-// 
-//   await sendFhirResponse(req, res, create ? created : allOk, binary);
-// }
-
 /**
  * Get the content stream of the request.
  *
@@ -160,58 +119,6 @@ function getContentStream(req: Request): Readable | undefined {
   return undefined;
 }
 
-// old implementation, keep for reference
-//       //   except for the special case where the content is actually a Binary resource.
-//       // """
-//       const resource = body as Binary;
-//       const binary = await (create ? repo.createResource(resource) : repo.updateResource(resource));
-//       await sendFhirResponse(req, res, create ? created : allOk, binary);
-//       return;
-//     }
-//   }
-// 
-//   const binary = await uploadBinaryData(repo, binarySource, {
-//     id,
-//     contentType,
-//     filename: req.query['_filename'] as string | undefined,
-//     securityContext: req.get('X-Security-Context'),
-//   });
-// 
-//   await sendFhirResponse(req, res, create ? created : allOk, binary);
-// }
-// 
-// /**
-//  * Get the content stream of the request.
-//  *
-//  * Based on body-parser implementation:
-//  * https://github.com/expressjs/body-parser/blob/master/lib/read.js
-//  *
-//  * Unfortunately body-parser will always write the content to a temporary file on local disk.
-//  * That is not acceptable for multi gigabyte files, which could easily fill up the disk.
-//  * @param req - The HTTP request.
-//  * @returns The content stream.
-//  */
-// function getContentStream(req: Request): Readable | undefined {
-//   const encoding = req.headers['content-encoding'];
-//   if (!encoding) {
-//     return req;
-//   }
-// 
-//   if (encoding.toLowerCase() === 'deflate') {
-//     const stream = zlib.createInflate();
-//     req.pipe(stream);
-//     return stream;
-//   }
-// 
-//   if (encoding.toLowerCase() === 'gzip') {
-//     const stream = zlib.createGunzip();
-//     req.pipe(stream);
-//     return stream;
-//   }
-// 
-//   return undefined;
-// }
-
 async function readStreamToString(stream: Readable): Promise<string> {
   let data = '';
   // Set the encoding to UTF-8 to ensure each chunk is a string
@@ -221,47 +128,6 @@ async function readStreamToString(stream: Readable): Promise<string> {
   }
   return data;
 }
-
-// old implementation, keep for reference
-//  *
-//  * Based on body-parser implementation:
-//  * https://github.com/expressjs/body-parser/blob/master/lib/read.js
-//  *
-//  * Unfortunately body-parser will always write the content to a temporary file on local disk.
-//  * That is not acceptable for multi gigabyte files, which could easily fill up the disk.
-//  * @param req - The HTTP request.
-//  * @returns The content stream.
-//  */
-// function getContentStream(req: Request): Readable | undefined {
-//   const encoding = req.headers['content-encoding'];
-//   if (!encoding) {
-//     return req;
-//   }
-// 
-//   if (encoding.toLowerCase() === 'deflate') {
-//     const stream = zlib.createInflate();
-//     req.pipe(stream);
-//     return stream;
-//   }
-// 
-//   if (encoding.toLowerCase() === 'gzip') {
-//     const stream = zlib.createGunzip();
-//     req.pipe(stream);
-//     return stream;
-//   }
-// 
-//   return undefined;
-// }
-// 
-// async function readStreamToString(stream: Readable): Promise<string> {
-//   let data = '';
-//   // Set the encoding to UTF-8 to ensure each chunk is a string
-//   stream.setEncoding('utf8');
-//   for await (const chunk of stream) {
-//     data += chunk;
-//   }
-//   return data;
-// }
 
 /**
  * Uploads the given data as a Binary resource.
