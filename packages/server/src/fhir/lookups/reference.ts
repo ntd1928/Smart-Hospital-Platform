@@ -26,36 +26,6 @@ export interface ReferenceTableRow extends LookupTableRow {
   readonly code: string;
 }
 
-// TODO: validate input
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { WithId } from '@medplum/core';
-// import {
-//   PropertyType,
-//   evalFhirPathTyped,
-//   getSearchParameterDetails,
-//   getSearchParameters,
-//   isResource,
-//   isUUID,
-//   projectAdminResourceTypes,
-//   resolveId,
-//   toTypedValue,
-// } from '@medplum/core';
-// import type { Resource, ResourceType, SearchParameter } from '@medplum/fhirtypes';
-// import { getConfig } from '../../config/loader';
-// import { getLogger } from '../../logger';
-// import type { Expression, PgQueryable, SqlBuilder } from '../sql';
-// import { DeleteQuery, InsertQuery, SelectQuery } from '../sql';
-// import type { LookupTableRow } from './lookuptable';
-// import { LookupTable } from './lookuptable';
-// 
-// export interface ReferenceTableRow extends LookupTableRow {
-//   readonly resourceId: string;
-//   readonly targetId: string;
-//   readonly code: string;
-// }
-
 /**
  * Returns true if chained search is disabled for the resource type by server config,
  * in which case its references are not written to the `<ResourceType>_References` table.
@@ -67,47 +37,6 @@ export function isChainedSearchDisabled(resourceType: string): boolean {
     getConfig().disableChainedSearch?.includes(resourceType) && !projectAdminResourceTypes.includes(resourceType)
   );
 }
-
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { WithId } from '@medplum/core';
-// import {
-//   PropertyType,
-//   evalFhirPathTyped,
-//   getSearchParameterDetails,
-//   getSearchParameters,
-//   isResource,
-//   isUUID,
-//   projectAdminResourceTypes,
-//   resolveId,
-//   toTypedValue,
-// } from '@medplum/core';
-// import type { Resource, ResourceType, SearchParameter } from '@medplum/fhirtypes';
-// import { getConfig } from '../../config/loader';
-// import { getLogger } from '../../logger';
-// import type { Expression, PgQueryable, SqlBuilder } from '../sql';
-// import { DeleteQuery, InsertQuery, SelectQuery } from '../sql';
-// import type { LookupTableRow } from './lookuptable';
-// import { LookupTable } from './lookuptable';
-// 
-// export interface ReferenceTableRow extends LookupTableRow {
-//   readonly resourceId: string;
-//   readonly targetId: string;
-//   readonly code: string;
-// }
-// 
-// /**
-//  * Returns true if chained search is disabled for the resource type by server config,
-//  * in which case its references are not written to the `<ResourceType>_References` table.
-//  * @param resourceType - The resource type.
-//  * @returns True if chained search is disabled for the resource type.
-//  */
-// export function isChainedSearchDisabled(resourceType: string): boolean {
-//   return Boolean(
-//     getConfig().disableChainedSearch?.includes(resourceType) && !projectAdminResourceTypes.includes(resourceType)
-//   );
-// }
 
 /**
  * The ReferenceTable class represents a set of lookup tables for references between resources.
@@ -284,4 +213,108 @@ export class ReferenceTable extends LookupTable {
   }
 }
 
-// TODO: implement remaining handlers
+/**
+ * Matches rows whose full key is in the given set, passing one array parameter per column.
+ * Unlike an OR of per-row equality checks, this plans as a nested loop of primary key lookups
+ * at constant planning cost regardless of row count.
+ */
+class RowsInArrays implements Expression {
+  private static readonly columnTypes = { resourceId: 'uuid', targetId: 'uuid', code: 'text' } as const;
+  private readonly rows: ReferenceTableRow[];
+
+  constructor(rows: ReferenceTableRow[]) {
+    this.rows = rows;
+  }
+
+  buildSql(sql: SqlBuilder): void {
+    const columns = ReferenceTable.allColumnNames;
+    sql.append('(');
+    columns.forEach((c, i) => {
+      sql.append(i === 0 ? '' : ', ').appendIdentifier(c);
+    });
+    sql.append(') IN (SELECT * FROM unnest(');
+    columns.forEach((c, i) => {
+      sql.append(i === 0 ? '' : ', ');
+      sql.param(this.rows.map((row) => row[c]));
+      sql.append(`::${RowsInArrays.columnTypes[c]}[]`);
+    });
+    sql.append('))');
+  }
+}
+
+/**
+ * Creates a hash string for a reference row for efficient comparison.
+ * UUIDs are lowercased to match how Postgres returns them, so a casing-only change is not a diff.
+ * @param row - The reference table row.
+ * @returns A hash string combining resourceId, targetId, and code.
+ */
+function hashRow(row: ReferenceTableRow): string {
+  return `${row.resourceId.toLowerCase()}|${row.targetId.toLowerCase()}|${row.code}`;
+}
+
+/**
+ * Returns a list of all references in the resource to be inserted into the database.
+ * This includes all values for any SearchParameter of `reference` type
+ * @param result - The array to which the references will be added.
+ * @param resource - The resource being indexed.
+ */
+function getSearchReferences(result: ReferenceTableRow[], resource: WithId<Resource>): void {
+  const searchParams = getSearchParameters(resource.resourceType);
+  if (searchParams) {
+    const resultMap = new Map<string, ReferenceTableRow>();
+    for (const searchParam of Object.values(searchParams)) {
+      if (!isIndexed(searchParam)) {
+        continue;
+      }
+
+      const details = getSearchParameterDetails(resource.resourceType, searchParam);
+      const typedValues = evalFhirPathTyped(details.parsedExpression, [toTypedValue(resource)]);
+      for (const value of typedValues) {
+        if (value.type === PropertyType.Reference && value.value.reference) {
+          const targetId = resolveId(value.value);
+          if (targetId && isUUID(targetId)) {
+            addSearchReferenceResult(resultMap, resource, searchParam, targetId);
+          }
+        }
+
+        if (isResource(value.value) && value.value.id && isUUID(value.value.id)) {
+          addSearchReferenceResult(resultMap, resource, searchParam, value.value.id);
+        }
+      }
+    }
+    result.push(...resultMap.values());
+  }
+}
+
+/**
+ * Adds a search reference result to the result map.
+ * @param result - The result map to add the reference to.
+ * @param resource - The resource being indexed.
+ * @param searchParam - The search parameter.
+ * @param targetId - The target ID.
+ */
+function addSearchReferenceResult(
+  result: Map<string, ReferenceTableRow>,
+  resource: WithId<Resource>,
+  searchParam: SearchParameter,
+  targetId: string
+): void {
+  result.set(`${searchParam.code}|${targetId.toLowerCase()}`, {
+    resourceId: resource.id,
+    targetId: targetId,
+    code: searchParam.code,
+  });
+}
+
+/**
+ * Returns true if the search parameter is a "reference" parameter.
+ * @param searchParam - The search parameter.
+ * @returns True if the search parameter is an "reference" parameter.
+ */
+function isIndexed(searchParam: SearchParameter): boolean {
+  return (
+    searchParam.type === 'reference' &&
+    searchParam.code !== '_compartment' && // Compartment search is a special internal case that is on the resource table
+    !searchParam.code.endsWith(':identifier') // Identifier search is a special internal case that is on the token table
+  );
+}
