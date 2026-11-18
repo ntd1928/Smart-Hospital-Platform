@@ -19,28 +19,6 @@ export interface FhirQuotaConfig {
   projectLimit: number;
 }
 
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { Logger } from '@medplum/core';
-// import { deepClone, LRUCache, OperationOutcomeError, setRateLimitReset, tooManyRequests } from '@medplum/core';
-// import type { Response } from 'express';
-// import type Redis from 'ioredis';
-// import { RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
-// import { getConfig } from '../config/loader';
-// import type { AuthState } from '../oauth/middleware';
-// 
-// export const FHIR_RATE_LIMIT_MEMBERSHIP_PREFIX = 'medplum:rl:fhir:membership:';
-// export const FHIR_RATE_LIMIT_PROJECT_PREFIX = 'medplum:rl:fhir:project:';
-// export const FHIR_RATE_LIMIT_ACTIVE_PREFIX = 'medplum:rl:fhir:active:';
-// export const FHIR_RATE_LIMIT_DURATION = 60;
-// export const FHIR_RATE_LIMIT_ACTIVE_TTL = 120;
-// 
-// export interface FhirQuotaConfig {
-//   userLimit: number;
-//   projectLimit: number;
-// }
-
 export const FhirQuotaCost = {
   READ: 1,
   HISTORY: 10,
@@ -64,7 +42,6 @@ export function getUserFhirQuota(
   return userSpecificLimit ?? defaultUserLimit ?? getConfig().defaultFhirQuota;
 }
 
-// FIXME: handle error case properly
 /**
  * Resolves the project-wide FHIR quota.
  * Uses `totalFhirQuota` when set; otherwise project default user quota × 10 (ignores per-user overrides).
@@ -76,49 +53,6 @@ export function getProjectFhirQuota(project: AuthState['project'] | undefined): 
   return perProjectLimit ?? getUserFhirQuota(project) * 10;
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-// export const FHIR_RATE_LIMIT_ACTIVE_TTL = 120;
-// 
-// export interface FhirQuotaConfig {
-//   userLimit: number;
-//   projectLimit: number;
-// }
-// 
-// export const FhirQuotaCost = {
-//   READ: 1,
-//   HISTORY: 10,
-//   SEARCH: 20,
-//   WRITE: 100,
-// } as const;
-// 
-// /**
-//  * Resolves the effective per-user FHIR quota for a project membership.
-//  * Precedence: UserConfiguration `fhirQuota` option, then project `userFhirQuota`, then server default.
-//  * @param project - The project whose system settings may define a default user quota.
-//  * @param userConfig - Optional user configuration that may override the quota.
-//  * @returns The effective per-user FHIR quota points.
-//  */
-// export function getUserFhirQuota(
-//   project: AuthState['project'] | undefined,
-//   userConfig?: Pick<AuthState['userConfig'], 'option'>
-// ): number {
-//   const defaultUserLimit = project?.systemSetting?.find((s) => s.name === 'userFhirQuota')?.valueInteger;
-//   const userSpecificLimit = userConfig?.option?.find((o) => o.id === 'fhirQuota')?.valueInteger;
-//   return userSpecificLimit ?? defaultUserLimit ?? getConfig().defaultFhirQuota;
-// }
-// 
-// /**
-//  * Resolves the project-wide FHIR quota.
-//  * Uses `totalFhirQuota` when set; otherwise project default user quota × 10 (ignores per-user overrides).
-//  * @param project - The project whose system settings define the project quota.
-//  * @returns The effective project-wide FHIR quota points.
-//  */
-// export function getProjectFhirQuota(project: AuthState['project'] | undefined): number {
-//   const perProjectLimit = project?.systemSetting?.find((s) => s.name === 'totalFhirQuota')?.valueInteger;
-//   return perProjectLimit ?? getUserFhirQuota(project) * 10;
-// }
-
 export function getFhirQuotaConfig(authState: AuthState): FhirQuotaConfig {
   const { project, userConfig } = authState;
   const userLimit = getUserFhirQuota(project, userConfig);
@@ -127,71 +61,6 @@ export function getFhirQuotaConfig(authState: AuthState): FhirQuotaConfig {
 
   return { userLimit, projectLimit };
 }
-
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { Logger } from '@medplum/core';
-// import { deepClone, LRUCache, OperationOutcomeError, setRateLimitReset, tooManyRequests } from '@medplum/core';
-// import type { Response } from 'express';
-// import type Redis from 'ioredis';
-// import { RateLimiterRedis, RateLimiterRes } from 'rate-limiter-flexible';
-// import { getConfig } from '../config/loader';
-// import type { AuthState } from '../oauth/middleware';
-// 
-// export const FHIR_RATE_LIMIT_MEMBERSHIP_PREFIX = 'medplum:rl:fhir:membership:';
-// export const FHIR_RATE_LIMIT_PROJECT_PREFIX = 'medplum:rl:fhir:project:';
-// export const FHIR_RATE_LIMIT_ACTIVE_PREFIX = 'medplum:rl:fhir:active:';
-// export const FHIR_RATE_LIMIT_DURATION = 60;
-// export const FHIR_RATE_LIMIT_ACTIVE_TTL = 120;
-// 
-// export interface FhirQuotaConfig {
-//   userLimit: number;
-//   projectLimit: number;
-// }
-// 
-// export const FhirQuotaCost = {
-//   READ: 1,
-//   HISTORY: 10,
-//   SEARCH: 20,
-//   WRITE: 100,
-// } as const;
-// 
-// /**
-//  * Resolves the effective per-user FHIR quota for a project membership.
-//  * Precedence: UserConfiguration `fhirQuota` option, then project `userFhirQuota`, then server default.
-//  * @param project - The project whose system settings may define a default user quota.
-//  * @param userConfig - Optional user configuration that may override the quota.
-//  * @returns The effective per-user FHIR quota points.
-//  */
-// export function getUserFhirQuota(
-//   project: AuthState['project'] | undefined,
-//   userConfig?: Pick<AuthState['userConfig'], 'option'>
-// ): number {
-//   const defaultUserLimit = project?.systemSetting?.find((s) => s.name === 'userFhirQuota')?.valueInteger;
-//   const userSpecificLimit = userConfig?.option?.find((o) => o.id === 'fhirQuota')?.valueInteger;
-//   return userSpecificLimit ?? defaultUserLimit ?? getConfig().defaultFhirQuota;
-// }
-// 
-// /**
-//  * Resolves the project-wide FHIR quota.
-//  * Uses `totalFhirQuota` when set; otherwise project default user quota × 10 (ignores per-user overrides).
-//  * @param project - The project whose system settings define the project quota.
-//  * @returns The effective project-wide FHIR quota points.
-//  */
-// export function getProjectFhirQuota(project: AuthState['project'] | undefined): number {
-//   const perProjectLimit = project?.systemSetting?.find((s) => s.name === 'totalFhirQuota')?.valueInteger;
-//   return perProjectLimit ?? getUserFhirQuota(project) * 10;
-// }
-// 
-// export function getFhirQuotaConfig(authState: AuthState): FhirQuotaConfig {
-//   const { project, userConfig } = authState;
-//   const userLimit = getUserFhirQuota(project, userConfig);
-//   // Project fallback uses the project per-user default × 10, not this user's UserConfiguration override.
-//   const projectLimit = getProjectFhirQuota(project);
-// 
-//   return { userLimit, projectLimit };
-// }
 
 type InMemoryBlock = {
   result: RateLimiterRes;
@@ -203,56 +72,6 @@ export function getActiveRateLimitKey(projectId: string, minuteBucket?: number):
   const bucket = minuteBucket ?? Math.floor(Date.now() / 60_000);
   return `${FHIR_RATE_LIMIT_ACTIVE_PREFIX}${projectId}:${bucket}`;
 }
-
-// old implementation, keep for reference
-// } as const;
-// 
-// /**
-//  * Resolves the effective per-user FHIR quota for a project membership.
-//  * Precedence: UserConfiguration `fhirQuota` option, then project `userFhirQuota`, then server default.
-//  * @param project - The project whose system settings may define a default user quota.
-//  * @param userConfig - Optional user configuration that may override the quota.
-//  * @returns The effective per-user FHIR quota points.
-//  */
-// export function getUserFhirQuota(
-//   project: AuthState['project'] | undefined,
-//   userConfig?: Pick<AuthState['userConfig'], 'option'>
-// ): number {
-//   const defaultUserLimit = project?.systemSetting?.find((s) => s.name === 'userFhirQuota')?.valueInteger;
-//   const userSpecificLimit = userConfig?.option?.find((o) => o.id === 'fhirQuota')?.valueInteger;
-//   return userSpecificLimit ?? defaultUserLimit ?? getConfig().defaultFhirQuota;
-// }
-// 
-// /**
-//  * Resolves the project-wide FHIR quota.
-//  * Uses `totalFhirQuota` when set; otherwise project default user quota × 10 (ignores per-user overrides).
-//  * @param project - The project whose system settings define the project quota.
-//  * @returns The effective project-wide FHIR quota points.
-//  */
-// export function getProjectFhirQuota(project: AuthState['project'] | undefined): number {
-//   const perProjectLimit = project?.systemSetting?.find((s) => s.name === 'totalFhirQuota')?.valueInteger;
-//   return perProjectLimit ?? getUserFhirQuota(project) * 10;
-// }
-// 
-// export function getFhirQuotaConfig(authState: AuthState): FhirQuotaConfig {
-//   const { project, userConfig } = authState;
-//   const userLimit = getUserFhirQuota(project, userConfig);
-//   // Project fallback uses the project per-user default × 10, not this user's UserConfiguration override.
-//   const projectLimit = getProjectFhirQuota(project);
-// 
-//   return { userLimit, projectLimit };
-// }
-// 
-// type InMemoryBlock = {
-//   result: RateLimiterRes;
-//   resetTimestamp: number;
-// };
-// const blockedUsers = new LRUCache<InMemoryBlock>(1000);
-// 
-// export function getActiveRateLimitKey(projectId: string, minuteBucket?: number): string {
-//   const bucket = minuteBucket ?? Math.floor(Date.now() / 60_000);
-//   return `${FHIR_RATE_LIMIT_ACTIVE_PREFIX}${projectId}:${bucket}`;
-// }
 
 export class FhirRateLimiter {
   private readonly redis: Redis;
