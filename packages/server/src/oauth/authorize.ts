@@ -33,42 +33,6 @@ export const authorizeGetHandler = async (req: Request, res: Response): Promise<
   sendSuccessRedirect(req, res, req.query);
 };
 
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import type { WithId } from '@medplum/core';
-// import { createReference, getDateProperty, Operator } from '@medplum/core';
-// import type { ClientApplication, Login } from '@medplum/fhirtypes';
-// import type { Request, Response } from 'express';
-// import { URL } from 'node:url';
-// import { getConfig } from '../config/loader';
-// import { getGlobalSystemRepo } from '../fhir/repo';
-// import { getLogger } from '../logger';
-// import { getProjectScopedUrl } from '../util/url';
-// import { getClientRedirectUri } from './clients';
-// import type { MedplumIdTokenClaims } from './keys';
-// import { generateSecret, verifyJwt } from './keys';
-// import { getClientApplication } from './utils';
-// 
-// /*
-//  * Handles the OAuth/OpenID Authorization Endpoint.
-//  * See: https://openid.net/specs/openid-connect-core-1_0.html#AuthorizationEndpoint
-//  */
-// 
-// /**
-//  * HTTP GET handler for /oauth2/authorize endpoint.
-//  * @param req - The request object
-//  * @param res - The response object
-//  */
-// export const authorizeGetHandler = async (req: Request, res: Response): Promise<void> => {
-//   const validateResult = await validateAuthorizeRequest(req, res, req.query);
-//   if (!validateResult) {
-//     return;
-//   }
-// 
-//   sendSuccessRedirect(req, res, req.query);
-// };
-
 /**
  * HTTP POST handler for /oauth2/authorize endpoint.
  * @param req - The request object
@@ -204,7 +168,6 @@ async function validateAuthorizeRequest(req: Request, res: Response, params: Rec
   return true;
 }
 
-// NOTE: temporary workaround
 /**
  * Returns true if the audience is valid.
  * @param aud - The user provided audience.
@@ -227,57 +190,6 @@ function isValidAudience(aud: string | undefined): boolean {
   }
 }
 
-// old implementation, keep for reference
-//       code: generateSecret(16),
-//       refreshSecret: existingLogin.refreshSecret ? generateSecret(32) : undefined,
-//       launch: params.launch ? { reference: `SmartAppLaunch/${params.launch}` } : existingLogin.launch,
-//       remoteAddress: req.ip,
-//       userAgent: req.get('User-Agent'),
-//       granted: false,
-//     });
-// 
-//     if (prompt === 'none') {
-//       // Redirect straight to application without allowing scope changes
-//       const redirectUrl = new URL(params.redirect_uri as string);
-//       redirectUrl.searchParams.append('code', newLogin.code as string);
-//       redirectUrl.searchParams.append('state', state);
-//       res.redirect(redirectUrl.toString());
-//     } else {
-//       // Redirect to scope selection page to allow consent to updated scopes
-//       params.login = newLogin.id;
-//       if (!params.scope) {
-//         params.scope = newLogin.scope;
-//       }
-//       sendSuccessRedirect(req, res, params);
-//     }
-//     return false;
-//   }
-// 
-//   return true;
-// }
-// 
-// /**
-//  * Returns true if the audience is valid.
-//  * @param aud - The user provided audience.
-//  * @returns True if the audience is valid; false otherwise.
-//  */
-// function isValidAudience(aud: string | undefined): boolean {
-//   if (!aud) {
-//     // Allow missing aud parameter.
-//     // Technically, aud is required: https://www.hl7.org/fhir/smart-app-launch/app-launch.html#obtain-authorization-code
-//     // However, some FHIR validation tools do not include it, so we silently ignore missing values.
-//     return true;
-//   }
-// 
-//   try {
-//     const audUrl = new URL(aud);
-//     const serverUrl = new URL(getConfig().baseUrl);
-//     return audUrl.protocol === serverUrl.protocol && audUrl.host === serverUrl.host;
-//   } catch {
-//     return false;
-//   }
-// }
-
 /**
  * Returns true if the launch parameter is valid.
  * @param launch - The launch parameter (which is a SmartAppLaunch ID).
@@ -292,54 +204,6 @@ async function isValidLaunch(launch: string): Promise<boolean> {
     return false;
   }
 }
-
-// TODO: validate input
-// old implementation, keep for reference
-//       }
-//       sendSuccessRedirect(req, res, params);
-//     }
-//     return false;
-//   }
-// 
-//   return true;
-// }
-// 
-// /**
-//  * Returns true if the audience is valid.
-//  * @param aud - The user provided audience.
-//  * @returns True if the audience is valid; false otherwise.
-//  */
-// function isValidAudience(aud: string | undefined): boolean {
-//   if (!aud) {
-//     // Allow missing aud parameter.
-//     // Technically, aud is required: https://www.hl7.org/fhir/smart-app-launch/app-launch.html#obtain-authorization-code
-//     // However, some FHIR validation tools do not include it, so we silently ignore missing values.
-//     return true;
-//   }
-// 
-//   try {
-//     const audUrl = new URL(aud);
-//     const serverUrl = new URL(getConfig().baseUrl);
-//     return audUrl.protocol === serverUrl.protocol && audUrl.host === serverUrl.host;
-//   } catch {
-//     return false;
-//   }
-// }
-// 
-// /**
-//  * Returns true if the launch parameter is valid.
-//  * @param launch - The launch parameter (which is a SmartAppLaunch ID).
-//  * @returns True if the launch is valid; false otherwise.
-//  */
-// async function isValidLaunch(launch: string): Promise<boolean> {
-//   const systemRepo = getGlobalSystemRepo();
-//   try {
-//     await systemRepo.readResource('SmartAppLaunch', launch);
-//     return true;
-//   } catch {
-//     return false;
-//   }
-// }
 
 /**
  * Tries to get an existing login for the current request.
@@ -363,7 +227,6 @@ async function getExistingLogin(req: Request, client: ClientApplication): Promis
   return login;
 }
 
-// TODO: validate input
 /**
  * Tries to get an existing login based on the "id_token_hint" query string parameter.
  * @param req - The HTTP request.
@@ -437,74 +300,6 @@ async function getExistingLoginFromCookie(req: Request, client: ClientApplicatio
   const login = bundle.entry?.[0]?.resource;
   return login?.granted && !login.revoked ? login : undefined;
 }
-
-// old implementation, keep for reference
-//   req: Request,
-//   client: ClientApplication
-// ): Promise<WithId<Login> | undefined> {
-//   const idTokenHint = req.query.id_token_hint as string | undefined;
-//   if (!idTokenHint) {
-//     return undefined;
-//   }
-// 
-//   let verifyResult;
-//   try {
-//     verifyResult = await verifyJwt(idTokenHint, getProjectScopedUrl(req.originalUrl, getConfig().issuer));
-//   } catch (err: any) {
-//     getLogger().debug('Error verifying id_token_hint', err);
-//     return undefined;
-//   }
-// 
-//   const claims = verifyResult.payload as MedplumIdTokenClaims;
-// 
-//   // Limit to only ID tokens, which are audienced to the client (not the issuer);
-//   // also guard against forged `aud` by checking that `refresh_secret` is absent
-//   if (claims.aud !== client.id || claims.refresh_secret !== undefined) {
-//     return undefined;
-//   }
-// 
-//   const existingLoginId = claims.login_id as string | undefined;
-//   if (!existingLoginId) {
-//     return undefined;
-//   }
-// 
-//   const systemRepo = getGlobalSystemRepo();
-//   try {
-//     const login = await systemRepo.readResource<Login>('Login', existingLoginId);
-//     return !login.revoked ? login : undefined;
-//   } catch {
-//     return undefined;
-//   }
-// }
-// 
-// /**
-//  * Tries to get an existing login based on the HTTP cookies.
-//  * @param req - The HTTP request.
-//  * @param client - The current client application.
-//  * @returns Existing login if found; undefined otherwise.
-//  */
-// async function getExistingLoginFromCookie(req: Request, client: ClientApplication): Promise<WithId<Login> | undefined> {
-//   const cookieName = 'medplum-' + client.id;
-//   const cookieValue = req.cookies[cookieName];
-//   if (!cookieValue) {
-//     return undefined;
-//   }
-// 
-//   const systemRepo = getGlobalSystemRepo();
-//   const bundle = await systemRepo.search<Login>({
-//     resourceType: 'Login',
-//     filters: [
-//       {
-//         code: 'cookie',
-//         operator: Operator.EQUALS,
-//         value: cookieValue,
-//       },
-//     ],
-//   });
-// 
-//   const login = bundle.entry?.[0]?.resource;
-//   return login?.granted && !login.revoked ? login : undefined;
-// }
 
 /**
  * Sends a redirect back to the client application with error codes and state.
