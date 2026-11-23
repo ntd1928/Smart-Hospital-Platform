@@ -72,7 +72,6 @@ export function getAllowedEmailDomains(project: Project | undefined): string[] {
   );
 }
 
-// FIXME: handle error case properly
 /**
  * Determines whether an email address is allowed to be used for a new Practitioner user or invite.
  *
@@ -118,40 +117,6 @@ export function projectRegistrationAllowed(project: Project): OperationOutcome |
   }
   return undefined;
 }
-
-// old implementation, keep for reference
-//   project: Project | undefined,
-//   blockedDomains: string[] = []
-// ): boolean {
-//   const atIndex = email.lastIndexOf('@');
-//   const domain = atIndex === -1 ? '' : email.slice(atIndex + 1).toLowerCase();
-// 
-//   if (blockedDomains.some((blocked) => blocked.trim().toLowerCase() === domain)) {
-//     return false;
-//   }
-// 
-//   const allowedDomains = getAllowedEmailDomains(project);
-//   if (allowedDomains.length === 0) {
-//     return true;
-//   }
-//   return allowedDomains.includes(domain);
-// }
-// 
-// /**
-//  * Determines whether a project accepts open self-registration.
-//  * @param project - The project a user is attempting to register into.
-//  * @returns An OperationOutcome describing the rejection, or undefined if registration is allowed.
-//  */
-// export function projectRegistrationAllowed(project: Project): OperationOutcome | undefined {
-//   const inactiveReason = getInactiveReason(project);
-//   if (inactiveReason) {
-//     return badRequest(inactiveReason);
-//   }
-//   if (!project.defaultPatientAccessPolicy) {
-//     return badRequest('Project does not allow open registration');
-//   }
-//   return undefined;
-// }
 
 /**
  * Determines whether MFA is required for a user logging in to a project.
@@ -230,67 +195,6 @@ export async function clearMfaEmailCode(login: WithId<Login>): Promise<void> {
   }
 }
 
-// old implementation, keep for reference
-//  * Builds the authenticator (TOTP) enrollment payload for a user, generating and
-//  * persisting an `mfaSecret` first if the user does not have one.
-//  *
-//  * A secret is only created up front when a user is invited with `mfaRequired`,
-//  * so a user who comes under a requirement later — for example when the
-//  * project-wide `mfaRequired` setting is enabled — reaches enrollment without
-//  * one. Generating on demand keeps the QR code usable in that case. Users who
-//  * already have a secret keep it, so the URI is stable across repeated calls.
-//  *
-//  * The issuer is the project's app name and the account name identifies the user,
-//  * so the entry reads as "Acme Health" / "alice@example.com" in the user's
-//  * authenticator app. Authenticator apps show the issuer as the entry's title, so
-//  * it is the part that carries the branding; the Key URI spec forbids colons in
-//  * either field because apps split the label on the first one. Projects without an
-//  * `appName` keep the `medplum.com` issuer.
-//  * @param repo - The system repository used to persist a newly generated secret.
-//  * @param user - The user enrolling in an authenticator app.
-//  * @param project - The project the user is logging in to, if known.
-//  * @returns The enrollment URI and a QR code data URL for it.
-//  */
-// export async function buildTotpEnrollment(
-//   repo: SystemRepository,
-//   user: WithId<User>,
-//   project: Project | undefined
-// ): Promise<{ enrollUri: string; enrollQrCode: string }> {
-//   let mfaSecret = user.mfaSecret;
-//   if (!mfaSecret) {
-//     mfaSecret = authenticator.generateSecret();
-//     await repo.updateResource<User>({ ...user, mfaSecret });
-//   }
-//   const issuer = (getProjectAppName(project) ?? DEFAULT_MFA_ISSUER).replaceAll(':', '');
-//   const enrollUri = authenticator.keyuri(user.email ?? user.id, issuer, mfaSecret);
-//   return { enrollUri, enrollQrCode: await toDataURL(enrollUri) };
-// }
-// 
-// /**
-//  * Returns the MFA methods that a user has enrolled in.
-//  * Existing users enrolled before the introduction of `User.mfaMethod` are
-//  * treated as TOTP, which was the only method at the time.
-//  * @param user - The user.
-//  * @returns The list of enrolled MFA methods, or an empty array if not enrolled.
-//  */
-// export function getEnrolledMfaMethods(user: User): MfaMethod[] {
-//   if (user.mfaMethod && user.mfaMethod.length > 0) {
-//     return user.mfaMethod;
-//   }
-//   return user.mfaEnrolled ? ['totp'] : [];
-// }
-// 
-// /**
-//  * Clears the emailed MFA code from a login so it cannot be reused.
-//  * Patched rather than written from `login`, which may predate a refresh-token rotation.
-//  * @param login - The login holding the code.
-//  */
-// export async function clearMfaEmailCode(login: WithId<Login>): Promise<void> {
-//   if (login.emailMfa) {
-//     await getGlobalSystemRepo().patchResource<Login>('Login', login.id, [{ op: 'remove', path: '/emailMfa' }]);
-//   }
-// }
-
 /**
  * Generates a single-use 6-digit code for email-based MFA, stores a hash of it
  * (along with its expiration time) on the login, and emails the code to the user.
@@ -335,70 +239,6 @@ export async function sendMfaEmailCode(
     project
   );
 }
-
-// old implementation, keep for reference
-// export function getEnrolledMfaMethods(user: User): MfaMethod[] {
-//   if (user.mfaMethod && user.mfaMethod.length > 0) {
-//     return user.mfaMethod;
-//   }
-//   return user.mfaEnrolled ? ['totp'] : [];
-// }
-// 
-// /**
-//  * Clears the emailed MFA code from a login so it cannot be reused.
-//  * Patched rather than written from `login`, which may predate a refresh-token rotation.
-//  * @param login - The login holding the code.
-//  */
-// export async function clearMfaEmailCode(login: WithId<Login>): Promise<void> {
-//   if (login.emailMfa) {
-//     await getGlobalSystemRepo().patchResource<Login>('Login', login.id, [{ op: 'remove', path: '/emailMfa' }]);
-//   }
-// }
-// 
-// /**
-//  * Generates a single-use 6-digit code for email-based MFA, stores a hash of it
-//  * (along with its expiration time) on the login, and emails the code to the user.
-//  * The code is cleared once it is verified (see verifyMfaToken).
-//  * @param login - The login to attach the hashed code to.
-//  * @param user - The user to email.
-//  * @param project - The project the user is logging in to, if known. Supplies the
-//  * app name in the message and any project-level SMTP configuration.
-//  */
-// export async function sendMfaEmailCode(
-//   login: WithId<Login>,
-//   user: User,
-//   project: WithId<Project> | undefined
-// ): Promise<void> {
-//   const systemRepo = getGlobalSystemRepo();
-//   const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
-//   const codeHash = await bcryptHashPassword(code);
-//   const expiresAt = new Date(Date.now() + EMAIL_MFA_CODE_EXPIRATION_MS).toISOString();
-//   // Patched rather than written from `login`, which may predate a refresh-token rotation
-//   await systemRepo.patchResource<Login>('Login', login.id, [
-//     { op: 'add', path: '/emailMfa', value: { codeHash, expiresAt } },
-//   ]);
-//   const expirationMinutes = Math.floor(EMAIL_MFA_CODE_EXPIRATION_MS / 60_000);
-//   const appName = getProjectAppName(project) ?? DEFAULT_APP_NAME;
-//   await sendEmail(
-//     systemRepo,
-//     {
-//       to: user.email,
-//       subject: `Your ${appName} verification code: ${code}`,
-//       text: [
-//         `Below is your requested ${appName} verification code. You can copy it into the open browser window to confirm your login.`,
-//         '',
-//         code,
-//         '',
-//         `This code will expire in ${expirationMinutes} minutes. If you did not try to sign in, you can safely ignore this email.`,
-//         '',
-//         'Thank you,',
-//         `The ${appName} Team`,
-//         '',
-//       ].join('\n'),
-//     },
-//     project
-//   );
-// }
 
 /**
  * Verifies that the supplied token matches the single-use email code stored on
@@ -565,7 +405,6 @@ export async function sendLoginResult(res: Response, login: Login): Promise<void
   );
 }
 
-// FIXME: check null values
 /**
  * Adds a login cookie to the response if this is a OAuth2 client login.
  * @param res - The response object.
@@ -582,61 +421,6 @@ export function sendLoginCookie(res: Response, login: Login): void {
     });
   }
 }
-
-// FIXME: check null values
-// old implementation, keep for reference
-//     // User only has one profile, so proceed
-//     sendLoginCookie(res, login);
-//     res.json({
-//       login: login.id,
-//       code: login.code,
-//     });
-//     return;
-//   }
-// 
-//   // User has multiple profiles, so the user needs to select
-//   // Safe to rewrite attachments,
-//   // because we know that these are all resources that the user has access to
-//   const memberships = await getMembershipsForLogin(login);
-//   const uniqueRefs = [...new Map(memberships.map((m) => [m.project.reference, m.project])).values()];
-//   const projects = await systemRepo.readReferences<Project>(uniqueRefs);
-//   const freshProjectMap = new Map<string, Reference<Project>>();
-//   for (const project of projects) {
-//     if (!(project instanceof Error)) {
-//       freshProjectMap.set(getReferenceString(project), createReference(project));
-//     }
-//   }
-// 
-//   const redactedMemberships = memberships.map((m) => ({
-//     id: m.id,
-//     project: m.project.reference ? freshProjectMap.get(m.project.reference) : m.project,
-//     profile: m.profile,
-//     identifier: m.identifier,
-//   }));
-//   res.json(
-//     await rewriteAttachments(RewriteMode.PRESIGNED_URL, systemRepo, {
-//       login: login.id,
-//       memberships: redactedMemberships,
-//     })
-//   );
-// }
-// 
-// /**
-//  * Adds a login cookie to the response if this is a OAuth2 client login.
-//  * @param res - The response object.
-//  * @param login - The login details.
-//  */
-// export function sendLoginCookie(res: Response, login: Login): void {
-//   if (login.client) {
-//     const cookieName = 'medplum-' + resolveId(login.client);
-//     res.cookie(cookieName, login.cookie as string, {
-//       maxAge: 3600 * 1000,
-//       sameSite: 'none',
-//       secure: true,
-//       httpOnly: true,
-//     });
-//   }
-// }
 
 /**
  * Verifies the recaptcha response from the client.
@@ -681,4 +465,91 @@ export async function getProjectIdByClientId(
   return projectId;
 }
 
-// TODO: implement remaining handlers
+/**
+ * Returns a project by recaptcha site key.
+ * @param recaptchaSiteKey - reCAPTCHA site key from the client.
+ * @param projectId - Optional project ID from the client.
+ * @returns Project if found, otherwise undefined.
+ */
+function getProjectByRecaptchaSiteKey(
+  recaptchaSiteKey: string,
+  projectId: string | undefined
+): Promise<WithId<Project> | undefined> {
+  const filters = [
+    {
+      code: 'recaptcha-site-key',
+      operator: Operator.EQUALS,
+      value: recaptchaSiteKey,
+    },
+  ];
+
+  if (projectId) {
+    filters.push({
+      code: '_id',
+      operator: Operator.EQUALS,
+      value: projectId,
+    });
+  }
+
+  return getGlobalSystemRepo().searchOne<Project>({ resourceType: 'Project', filters });
+}
+
+/**
+ * Returns the bcrypt hash of the password.
+ *
+ * Rejects passwords longer than {@link MAX_PASSWORD_LENGTH} bytes as a
+ * defense-in-depth backstop. Route validators are the front line, but enforcing
+ * the cap at the single hashing chokepoint means any current or future caller is
+ * protected regardless of the route it came through.
+ * @param password - The input password.
+ * @returns The bcrypt hash of the password.
+ */
+export function bcryptHashPassword(password: string): Promise<string> {
+  if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_LENGTH) {
+    throw new OperationOutcomeError(badRequest(`Password must be no more than ${MAX_PASSWORD_LENGTH} characters`));
+  }
+  return bcrypt.hash(password, getConfig().bcryptHashSalt);
+}
+
+export function validateRecaptcha(projectValidation?: (p: Project) => OperationOutcome | undefined): Handler {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const recaptchaSiteKey = req.body.recaptchaSiteKey;
+    const config = getConfig();
+    let secretKey: string | undefined = config.recaptchaSecretKey;
+
+    if (recaptchaSiteKey && recaptchaSiteKey !== config.recaptchaSiteKey) {
+      // If the recaptcha site key is not the main Medplum recaptcha site key,
+      // then it must be associated with a Project.
+      // The user can only authenticate with that project.
+      const project = await getProjectByRecaptchaSiteKey(recaptchaSiteKey, req.body.projectId);
+      if (!project) {
+        sendOutcome(res, badRequest('Invalid recaptchaSiteKey'));
+        return;
+      }
+      secretKey = project.site?.find((s) => s.recaptchaSiteKey === recaptchaSiteKey)?.recaptchaSecretKey;
+      if (!secretKey) {
+        sendOutcome(res, badRequest('Invalid recaptchaSecretKey'));
+        return;
+      }
+
+      const validationOutcome = projectValidation?.(project);
+      if (validationOutcome) {
+        sendOutcome(res, validationOutcome);
+        return;
+      }
+    }
+
+    if (secretKey) {
+      if (!req.body.recaptchaToken) {
+        sendOutcome(res, badRequest('Recaptcha token is required'));
+        return;
+      }
+
+      if (!(await verifyRecaptcha(secretKey, req.body.recaptchaToken))) {
+        sendOutcome(res, badRequest('Recaptcha failed'));
+        return;
+      }
+    }
+    next();
+  };
+}
