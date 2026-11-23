@@ -112,49 +112,6 @@ export const tokenHandler: RequestHandler = async (req: Request, res: Response):
   }
 };
 
-// TODO: validate input
-// old implementation, keep for reference
-//  *  1) Client Credentials - for server-to-server access
-//  *  2) Authorization Code - for user access
-//  *  3) Refresh - for "remember me" long term access
-//  *
-//  * See: https://openid.net/specs/openid-connect-core-1_0.html#TokenEndpoint
-//  * @param req - The request object
-//  * @param res - The response object
-//  */
-// export const tokenHandler: RequestHandler = async (req: Request, res: Response): Promise<void> => {
-//   if (!req.is(ContentType.FORM_URL_ENCODED)) {
-//     res.status(400).send('Unsupported content type');
-//     return;
-//   }
-// 
-//   const grantType = req.body.grant_type as OAuthGrantType;
-//   if (!grantType) {
-//     sendTokenError(res, 'invalid_request', 'Missing grant_type');
-//     return;
-//   }
-// 
-//   switch (grantType) {
-//     case OAuthGrantType.ClientCredentials:
-//       await handleClientCredentials(req, res);
-//       break;
-//     case OAuthGrantType.AuthorizationCode:
-//       await handleAuthorizationCode(req, res);
-//       break;
-//     case OAuthGrantType.RefreshToken:
-//       await handleRefreshToken(req, res);
-//       break;
-//     case OAuthGrantType.TokenExchange:
-//       await handleTokenExchange(req, res);
-//       break;
-//     case OAuthGrantType.PreAuthorizedCode:
-//       await handlePreAuthorizedCode(req, res);
-//       break;
-//     default:
-//       sendTokenError(res, 'invalid_request', 'Unsupported grant_type');
-//   }
-// };
-
 /**
  * Handles the "Client Credentials" OAuth flow.
  * See: https://datatracker.ietf.org/doc/html/rfc6749#section-4.4
@@ -241,54 +198,6 @@ async function handleClientCredentials(req: Request, res: Response): Promise<voi
 
   await sendTokenResponse(req, res, login, client);
 }
-
-// old implementation, keep for reference
-// 
-//   const membership = await getClientApplicationMembership(systemRepo, client, getProjectIdFromUrl(req.originalUrl));
-//   if (!membership) {
-//     sendTokenError(res, 'invalid_request', 'Invalid client');
-//     return;
-//   }
-// 
-//   const project = await systemRepo.readReference(membership.project);
-//   const inactiveReason = getInactiveReason(project, membership);
-//   if (inactiveReason) {
-//     sendTokenError(res, 'access_denied', inactiveReason);
-//     return;
-//   }
-// 
-//   const scope = (req.body.scope || 'openid') as string;
-// 
-//   if (scope.includes('patient/')) {
-//     throw new OperationOutcomeError(badRequest('Cannot use client credentials with patient scope'));
-//   }
-// 
-//   const login = await systemRepo.createResource<Login>({
-//     resourceType: 'Login',
-//     authMethod: 'client',
-//     user: createReference(client),
-//     client: createReference(client),
-//     membership: createReference(membership),
-//     authTime: new Date().toISOString(),
-//     granted: true,
-//     scope,
-//     remoteAddress: req.ip,
-//     userAgent: req.get('User-Agent'),
-//   });
-// 
-//   // TODO: build full AuthState object, including on-behalf-of
-// 
-//   try {
-//     const userConfig = await getUserConfiguration(systemRepo, project, membership);
-//     const accessPolicy = await getAccessPolicyForLogin({ project, login, membership, userConfig });
-//     await checkIpAccessRules(login, accessPolicy);
-//   } catch (err) {
-//     sendTokenError(res, 'invalid_request', normalizeErrorString(err));
-//     return;
-//   }
-// 
-//   await sendTokenResponse(req, res, login, client);
-// }
 
 /**
  * Handles the "Authorization Code Grant" flow.
@@ -392,7 +301,6 @@ async function handleAuthorizationCode(req: Request, res: Response): Promise<voi
   await sendTokenResponse(req, res, login, client);
 }
 
-// TODO: add logging
 /**
  * Handles the "Refresh" flow.
  * See: https://datatracker.ietf.org/doc/html/rfc6749#section-6
@@ -613,7 +521,6 @@ async function handleTokenExchange(req: Request, res: Response): Promise<void> {
   );
 }
 
-// FIXME: handle error case properly
 /**
  * Exchanges an existing token for a new set of tokens.
  * See: https://datatracker.ietf.org/doc/html/rfc8693
@@ -707,4 +614,496 @@ export async function exchangeExternalAuthToken(
   await sendTokenResponse(req, res, login, client);
 }
 
-// TODO: implement remaining handlers
+function validateExternalAuthTokenExchangeRequest(
+  res: Response,
+  clientId: string,
+  subjectToken: string,
+  subjectTokenType: OAuthTokenType
+): boolean {
+  if (!clientId) {
+    sendTokenError(res, 'invalid_request', 'Invalid client');
+    return false;
+  }
+
+  if (!subjectToken) {
+    sendTokenError(res, 'invalid_request', 'Invalid subject_token');
+    return false;
+  }
+
+  if (subjectTokenType !== OAuthTokenType.AccessToken) {
+    sendTokenError(res, 'invalid_request', 'Invalid subject_token_type');
+    return false;
+  }
+
+  return true;
+}
+
+async function tryReadTokenExchangeClient(
+  systemRepo: ReturnType<typeof getGlobalSystemRepo>,
+  clientId: string
+): Promise<ClientApplication | undefined> {
+  try {
+    return await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+  } catch {
+    return undefined;
+  }
+}
+
+async function tryGetExternalUserInfo(
+  res: Response,
+  idp: IdentityProvider,
+  subjectToken: string
+): Promise<JWTPayload | undefined> {
+  if (!idp.userInfoUrl) {
+    sendTokenError(res, 'invalid_request', 'Missing user info URL', 400);
+    return undefined;
+  }
+  try {
+    return await getExternalUserInfo(idp.userInfoUrl, subjectToken, idp);
+  } catch (err: any) {
+    const outcome = normalizeOperationOutcome(err);
+    sendTokenError(res, 'invalid_request', normalizeErrorString(err), getStatus(outcome));
+    return undefined;
+  }
+}
+
+function getExternalAuthLoginIdentity(
+  idp: IdentityProvider,
+  userInfo: JWTPayload
+): { email?: string; externalId?: string } {
+  if (idp.useSubject) {
+    return { externalId: userInfo.sub };
+  }
+
+  return { email: userInfo.email as string };
+}
+
+function resolveExternalAuthProvider(clientId: string, client?: ClientApplication): IdentityProvider | undefined {
+  const externalAuthConfig = getConfig().externalAuthProviders?.find(
+    (provider) => (provider.clientId ?? provider.identityProvider?.clientId) === clientId
+  );
+  if (externalAuthConfig) {
+    if (externalAuthConfig.identityProvider) {
+      return externalAuthConfig.identityProvider;
+    }
+
+    const userInfoUrl = externalAuthConfig.userInfoUrl;
+    if (userInfoUrl) {
+      return { userInfoUrl };
+    }
+  }
+
+  return client?.identityProvider;
+}
+
+/**
+ * Handles the "Pre-Authorized Code Grant" flow.
+ * See: https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#name-urnietfparamsoauthgrant-typ
+ * @param req - The HTTP request.
+ * @param res - The HTTP response.
+ */
+async function handlePreAuthorizedCode(req: Request, res: Response): Promise<void> {
+  const clientId = req.body.client_id;
+  if (!isString(clientId)) {
+    sendTokenError(res, 'invalid_request', 'Missing client_id');
+    return;
+  }
+
+  const preAuthorizedCode = req.body['pre-authorized_code'];
+  if (!isString(preAuthorizedCode)) {
+    sendTokenError(res, 'invalid_request', 'Missing pre-authorized_code');
+    return;
+  }
+
+  let client;
+  try {
+    client = await getClientApplication(clientId);
+  } catch {
+    sendTokenError(res, 'invalid_client', 'Invalid client');
+    return;
+  }
+  if (client.status && client.status !== 'active') {
+    sendTokenError(res, 'invalid_request', 'Invalid client');
+    return;
+  }
+
+  const systemRepo = getGlobalSystemRepo();
+  const searchResult = await systemRepo.search<Login>({
+    resourceType: 'Login',
+    filters: [
+      {
+        code: 'pre-authorized-code-hash',
+        operator: Operator.EQUALS,
+        value: createHash('sha256').update(preAuthorizedCode).digest('hex'),
+      },
+    ],
+  });
+
+  const login = searchResult?.entry?.[0]?.resource;
+  if (login?.authMethod !== 'pre-authorized') {
+    sendTokenError(res, 'invalid_request', 'Invalid pre-authorized_code');
+    return;
+  }
+
+  if (login.client?.reference !== `ClientApplication/${clientId}`) {
+    sendTokenError(res, 'invalid_request', 'Invalid client');
+    return;
+  }
+
+  if (!login.membership) {
+    sendTokenError(res, 'invalid_request', 'Invalid profile');
+    return;
+  }
+
+  if (!login.expiresAt || new Date(login.expiresAt) < new Date()) {
+    sendTokenError(res, 'invalid_grant', 'Pre-authorized code expired');
+    return;
+  }
+
+  if (login.granted) {
+    await revokeLogin(systemRepo, login);
+    sendTokenError(res, 'invalid_grant', 'Token already granted');
+    return;
+  }
+
+  if (login.revoked) {
+    sendTokenError(res, 'invalid_grant', 'Token revoked');
+    return;
+  }
+
+  login.remoteAddress = req.ip;
+  login.userAgent = req.get('User-Agent');
+
+  try {
+    const membership = await systemRepo.readReference(login.membership);
+    const project = await systemRepo.readReference(membership.project);
+    const userConfig = await getUserConfiguration(systemRepo, project, membership);
+    const accessPolicy = await getAccessPolicyForLogin({ project, login, membership, userConfig });
+    await checkIpAccessRules(login, accessPolicy);
+  } catch (err) {
+    sendTokenError(res, 'invalid_request', normalizeErrorString(err));
+    return;
+  }
+
+  await sendTokenResponse(req, res, login, client);
+}
+
+/**
+ * Tries to extract the client ID and secret from the request.
+ *
+ * Possible methods:
+ * 1. Client assertion (private_key_jwt)
+ * 2. Basic auth header (client_secret_basic)
+ * 3. Form body (client_secret_post)
+ *
+ * See SMART "token_endpoint_auth_methods_supported"
+ * @param req - The HTTP request.
+ * @returns The client ID and secret on success, or an error message on failure.
+ */
+async function getClientIdAndSecret(req: Request): Promise<ClientIdAndSecret> {
+  if (req.body.client_assertion_type) {
+    return parseClientAssertion(req, req.body.client_assertion_type, req.body.client_assertion);
+  }
+
+  const authHeader = req.headers.authorization;
+  if (authHeader) {
+    return parseAuthorizationHeader(authHeader);
+  }
+
+  const mtlsHeaderName = getConfig().mtlsCertHeader;
+  if (mtlsHeaderName) {
+    const mtlsHeader = req.headers[mtlsHeaderName];
+    if (mtlsHeader) {
+      return parseMtlsClientCertificate(req, mtlsHeader);
+    }
+  }
+
+  return {
+    clientId: req.body.client_id,
+    clientSecret: req.body.client_secret,
+  };
+}
+
+/**
+ * Parses a client assertion credential.
+ *
+ * Client assertion works like this:
+ * 1. Client creates a self signed JWT with required fields.
+ * 2. Client must have a configured JWK Set URL.
+ * 3. Server first parses the JWT to get the client ID.
+ * 4. Server looks up the client by ID.
+ * 5. Server verifies the JWT signature using the JWK Set URL.
+ *
+ * References:
+ * 1. https://www.rfc-editor.org/rfc/rfc7523
+ * 2. https://www.hl7.org/fhir/smart-app-launch/example-backend-services.html#step-2-discovery
+ * 3. https://docs.oracle.com/en/cloud/get-started/subscriptions-cloud/csimg/obtaining-access-token-using-self-signed-client-assertion.html
+ * 4. https://darutk.medium.com/oauth-2-0-client-authentication-4b5f929305d4
+ * @param req - The HTTP request.
+ * @param clientAssertionType - The client assertion type.
+ * @param clientAssertion - The client assertion JWT.
+ * @returns The parsed client ID and secret on success, or an error message on failure.
+ */
+async function parseClientAssertion(
+  req: Request,
+  clientAssertionType: OAuthClientAssertionType,
+  clientAssertion: string
+): Promise<ClientIdAndSecret> {
+  if (clientAssertionType !== OAuthClientAssertionType.JwtBearer) {
+    return { error: 'Unsupported client assertion type' };
+  }
+
+  if (!clientAssertion || !isJwt(clientAssertion)) {
+    return { error: 'Invalid client assertion' };
+  }
+
+  const config = getConfig();
+  const tokenUrl = getProjectScopedUrl(req.originalUrl, config.baseUrl, config.tokenUrl);
+  const claims = parseJWTPayload(clientAssertion);
+
+  if (claims.aud !== tokenUrl) {
+    return { error: 'Invalid client assertion audience' };
+  }
+
+  if (claims.iss !== claims.sub) {
+    return { error: 'Invalid client assertion issuer' };
+  }
+
+  const systemRepo = getGlobalSystemRepo();
+  const clientId = claims.iss as string;
+  let client: ClientApplication;
+  try {
+    client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+  } catch {
+    return { error: 'Client not found' };
+  }
+
+  if (!client.jwksUri) {
+    return { error: 'Client must have a JWK Set URL' };
+  }
+
+  const JWKS = createRemoteJWKSet(new URL(client.jwksUri), { [customFetch]: safeFetch });
+
+  const verifyOptions: JWTVerifyOptions = {
+    issuer: clientId,
+    algorithms: [
+      OAuthSigningAlgorithm.RS256,
+      OAuthSigningAlgorithm.RS384,
+      OAuthSigningAlgorithm.RS512,
+      OAuthSigningAlgorithm.ES256,
+      OAuthSigningAlgorithm.ES384,
+      OAuthSigningAlgorithm.ES512,
+    ],
+    audience: tokenUrl,
+  };
+
+  try {
+    await jwtVerify(clientAssertion, JWKS, verifyOptions);
+  } catch (error: any) {
+    // There are some edge cases where there are multiple matching JWKS
+    // and we need to iterate through the JWKSMultipleMatchingKeys error
+    // and return the first verified match
+    if (error?.code === 'ERR_JWKS_MULTIPLE_MATCHING_KEYS') {
+      return verifyMultipleMatchingException(error, clientId, clientAssertion, verifyOptions, client);
+    }
+    return { error: 'Invalid client assertion signature' };
+  }
+
+  // Successfully validated the client assertion
+  return { clientId, clientSecret: client.secret };
+}
+
+/**
+ * Tries to parse the client ID and secret from the Authorization header.
+ * @param authHeader - The Authorizaiton header string.
+ * @returns Client ID and secret on success, or an error message on failure.
+ */
+async function parseAuthorizationHeader(authHeader: string): Promise<ClientIdAndSecret> {
+  if (!authHeader.startsWith('Basic ')) {
+    return { error: 'Invalid authorization header' };
+  }
+  const base64Credentials = authHeader.split(' ')[1];
+  const credentials = Buffer.from(base64Credentials, 'base64').toString('ascii');
+  const [clientId, clientSecret] = credentials.split(':');
+  return { clientId, clientSecret };
+}
+
+/**
+ * Tries to parse the client ID and secret from the mTLS client certificate header.
+ * @param req - The HTTP request with the mTLS client certificate header.
+ * @param encodedHeader - The URL encoded mTLS client certificate header.
+ * @returns Client ID and secret on success, or an error message on failure.
+ */
+async function parseMtlsClientCertificate(req: Request, encodedHeader: string | string[]): Promise<ClientIdAndSecret> {
+  if (Array.isArray(encodedHeader)) {
+    return { error: 'Invalid mTLS client certificate header' };
+  }
+
+  const systemRepo = getGlobalSystemRepo();
+  const clientId = req.body.client_id;
+  let client: ClientApplication;
+  try {
+    client = await systemRepo.readResource<ClientApplication>('ClientApplication', clientId);
+  } catch (err) {
+    return { error: `Error reading client: ${normalizeErrorString(err)}` };
+  }
+
+  if (!client.certificateTrustStore) {
+    return { error: 'Client does not have a configured certificate trust store' };
+  }
+
+  try {
+    const decodedCert = decodeURIComponent(encodedHeader);
+    validateClientCert(decodedCert, client.certificateTrustStore);
+  } catch (err) {
+    return { error: `Invalid client certificate: ${normalizeErrorString(err)}` };
+  }
+
+  return {
+    clientId,
+    clientSecret: client.secret,
+  };
+}
+
+async function validateClientIdAndSecret(
+  res: Response,
+  client: ClientApplication | undefined,
+  clientSecret: string
+): Promise<boolean> {
+  if (!client?.secret) {
+    sendTokenError(res, 'invalid_request', 'Invalid client');
+    return false;
+  }
+
+  let failed = false;
+
+  // Use a timing-safe-equal here so that we don't expose timing information which could be
+  // used to infer the secret value
+  if (!timingSafeEqualStr(client.secret, clientSecret)) {
+    failed = true;
+  }
+  // Always perform a second comparison, in order to not leak timing information about the presence or absence of
+  // a retiring secret
+  const secondarySecret = client.retiringSecret ?? client.secret;
+  if (timingSafeEqualStr(secondarySecret, clientSecret)) {
+    failed = false;
+  }
+
+  if (failed) {
+    sendTokenError(res, 'invalid_request', 'Invalid secret');
+    return false;
+  } else {
+    return true;
+  }
+}
+
+/**
+ * Sends a successful token response.
+ * @param req - The HTTP request.
+ * @param res - The HTTP response.
+ * @param login - The user login.
+ * @param client - The client application. Optional.
+ */
+async function sendTokenResponse(
+  req: Request,
+  res: Response,
+  login: WithId<Login>,
+  client?: ClientApplication
+): Promise<void> {
+  const config = getConfig();
+
+  const systemRepo = getGlobalSystemRepo();
+  const user = await systemRepo.readReference<User>(login.user as Reference<User>);
+  const membership = await systemRepo.readReference<ProjectMembership>(
+    login.membership as Reference<ProjectMembership>
+  );
+
+  const tokens = await getAuthTokens(user, login, membership.profile as Reference<ProfileResource>, {
+    accessLifetime: client?.accessTokenLifetime,
+    refreshLifetime: client?.refreshTokenLifetime,
+    issuer: getProjectScopedUrl(req.originalUrl, config.issuer),
+  });
+  let patient = undefined;
+  let encounter = undefined;
+  let fhirContext = undefined;
+
+  if (login.launch) {
+    const launch = await systemRepo.readReference(login.launch);
+    // Prefer identifier.value if present (for SMART apps that need a specific external identifier),
+    // otherwise fall back to the FHIR resource ID
+    patient = launch.patient?.identifier?.value ?? resolveId(launch.patient);
+    encounter = launch.encounter?.identifier?.value ?? resolveId(launch.encounter);
+    fhirContext = launch.fhirContext;
+  }
+
+  if (membership.profile?.reference?.startsWith('Patient/')) {
+    patient = membership.profile.reference.replace('Patient/', '');
+  }
+
+  const fhircastProps = {} as FhircastProps;
+  if (login.scope?.includes('fhircast/')) {
+    const userId = resolveId(login.user) as string;
+    let topic: string;
+    try {
+      topic = await getTopicForUser(userId);
+    } catch (err: unknown) {
+      sendTokenError(res, normalizeErrorString(err));
+      return;
+    }
+    fhircastProps['hub.url'] = `${config.baseUrl}fhircast/STU3`; // TODO: Figure out how to handle the split between STU2 and STU3...
+    fhircastProps['hub.topic'] = topic;
+  }
+
+  const { exp, iat } = parseJWTPayload(tokens.accessToken);
+
+  res.status(200).json({
+    token_type: 'Bearer',
+    expires_in: (exp ?? 0) - (iat ?? 0),
+    scope: login.scope,
+    id_token: tokens.idToken,
+    access_token: tokens.accessToken,
+    refresh_token: tokens.refreshToken,
+    project: membership.project,
+    profile: membership.profile,
+    patient,
+    encounter,
+    fhirContext,
+    smart_style_url: config.baseUrl + 'fhir/R4/.well-known/smart-styles.json',
+    need_patient_banner: !!patient,
+    ...fhircastProps, // Spreads no props when FHIRcast scopes not present
+  });
+}
+
+/**
+ * Sends an OAuth2 response.
+ * @param res - The HTTP response.
+ * @param error - The error code.  See: https://datatracker.ietf.org/doc/html/rfc6749#appendix-A.7
+ * @param description - The error description.  See: https://datatracker.ietf.org/doc/html/rfc6749#appendix-A.8
+ * @param status - The HTTP status code.
+ * @returns Reference to the HTTP response.
+ */
+function sendTokenError(res: Response, error: string, description?: string, status = 400): Response {
+  return res.status(status).json({
+    error,
+    error_description: description,
+  });
+}
+
+/**
+ * Verifies the code challenge and verifier.
+ * @param challenge - The code_challenge from the authorization.
+ * @param method - The code_challenge_method from the authorization.
+ * @param verifier - The code_verifier from the token request.
+ * @returns True if the verifier succeeds; false otherwise.
+ */
+function verifyCode(challenge: string, method: string, verifier: string): boolean {
+  if (method === 'plain' && challenge === verifier) {
+    return true;
+  }
+
+  if (method === 'S256' && challenge === hashCode(verifier)) {
+    return true;
+  }
+
+  return false;
+}
