@@ -123,49 +123,6 @@ export async function newUserHandler(req: Request, res: Response): Promise<void>
   }
 }
 
-// TODO: validate input
-// old implementation, keep for reference
-//   let existingUser = undefined;
-//   if (req.body.projectId && req.body.projectId !== 'new') {
-//     existingUser = await getUserByEmailInProject(email, req.body.projectId);
-//   } else {
-//     existingUser = await getUserByEmailWithoutProject(email);
-//   }
-//   if (existingUser) {
-//     sendOutcome(res, badRequest('Email already registered', 'email'));
-//     return;
-//   }
-// 
-//   try {
-//     const user = await createUser({ ...req.body, email } as NewUserRequest);
-// 
-//     const login = await tryLogin({
-//       authMethod: 'password',
-//       clientId,
-//       projectId,
-//       scope: req.body.scope || 'openid',
-//       nonce: req.body.nonce || randomUUID(),
-//       codeChallenge: req.body.codeChallenge,
-//       codeChallengeMethod: req.body.codeChallengeMethod,
-//       email,
-//       password: req.body.password,
-//       remember: req.body.remember,
-//       remoteAddress: req.ip,
-//       userAgent: req.get('User-Agent'),
-//       allowNoMembership: true,
-//     });
-// 
-//     let emailVerificationRequired = false;
-//     if (config.requireVerifiedEmailForProjectCreation && projectId === 'new') {
-//       await sendVerificationEmail(user, login);
-//       emailVerificationRequired = true;
-//     }
-//     res.status(200).json({ login: login.id, emailVerificationRequired });
-//   } catch (err) {
-//     sendOutcome(res, normalizeOperationOutcome(err));
-//   }
-// }
-
 export async function createUser(request: NewUserRequest): Promise<WithId<User>> {
   const { firstName, lastName, email, password, projectId } = request;
 
@@ -192,4 +149,31 @@ export async function createUser(request: NewUserRequest): Promise<WithId<User>>
   return result;
 }
 
-// TODO: implement remaining handlers
+export async function sendVerificationEmail(user: WithId<User>, login: WithId<Login>): Promise<void> {
+  const redirectUri = concatUrls(getConfig().appBaseUrl, `register?login=${login.id}`);
+  const systemRepo = getGlobalSystemRepo();
+  const { id, secret } = await verifyEmail(systemRepo, user, redirectUri);
+  const url = concatUrls(getConfig().appBaseUrl, `verifyemail/${id}/${secret}`);
+  const project = user.project ? await systemRepo.readReference<Project>(user.project) : undefined;
+  await sendEmail(
+    systemRepo,
+    {
+      to: user.email,
+      subject: 'Medplum Email Verification',
+      text: [
+        'We received a request to create a Medplum account using this email address.',
+        '',
+        'Please click the following link to verify your email address:',
+        '',
+        url,
+        '',
+        'If you received this in error, you can safely ignore it.',
+        '',
+        'Thank you,',
+        'Medplum',
+        '',
+      ].join('\n'),
+    },
+    project
+  );
+}
