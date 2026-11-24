@@ -107,55 +107,6 @@ export async function conditionRecordHandler(req: FhirRequest): Promise<FhirResp
   return [allOk, buildOutputParameters(recordOperation, { return: condition })];
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-//   if (!clinicalStatuses.includes(clinical)) return [badRequest('Condition clinical status is invalid.')];
-// 
-//   const condition = await ctx.systemRepo.ensureInTransaction(
-//     async (txRepo) => {
-//       const patient = await txRepo.readResource<Patient>('Patient', patientId);
-//       verifyProject(patient.meta?.project, ctx.project.id);
-//       if (patient.active === false)
-//         throw new OperationOutcomeError(conflict('Cannot record a diagnosis for an inactive Patient.'));
-//       await authorizePatient(txRepo, ctx, patient, practitionerId);
-// 
-//       const encounterId = getId(input.encounter, 'Encounter');
-//       if (input.encounter && !encounterId)
-//         throw new OperationOutcomeError(badRequest('Condition Encounter reference is invalid.'));
-//       if (encounterId) {
-//         const encounter = await txRepo.readResource<Encounter>('Encounter', encounterId);
-//         verifyProject(encounter.meta?.project, ctx.project.id);
-//         if (encounter.subject?.reference !== `Patient/${patientId}`) {
-//           throw new OperationOutcomeError(conflict('Condition Encounter must belong to the same Patient.'));
-//         }
-//       }
-// 
-//       const at = new Date().toISOString();
-//       const saved: Condition = {
-//         ...input,
-//         subject: { reference: `Patient/${patientId}` },
-//         encounter: encounterId ? { reference: `Encounter/${encounterId}` } : undefined,
-//         clinicalStatus: { coding: [{ system: clinicalSystem, code: clinical }] },
-//         verificationStatus: { coding: [{ system: verificationSystem, code: verification }] },
-//         recordedDate: at,
-//         recorder: { reference: `Practitioner/${practitionerId}` },
-//         note: [
-//           {
-//             time: at,
-//             text: `Condition recorded with verification status ${verification}.`,
-//             authorReference: { reference: `Practitioner/${practitionerId}` },
-//           },
-//         ],
-//       };
-//       delete saved.id;
-//       saved.meta = { project: ctx.project.id };
-//       return txRepo.createResource(saved);
-//     },
-//     { resourceTypes: ['Condition', 'Encounter', 'Patient', 'Practitioner'], source: 'condition.record' }
-//   );
-//   return [allOk, buildOutputParameters(recordOperation, { return: condition })];
-// }
-
 /** Applies a valid diagnosis lifecycle transition with a required reason and attributed audit note. */
 export async function conditionReviewHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
@@ -264,4 +215,43 @@ export async function conditionReviewHandler(req: FhirRequest): Promise<FhirResp
   return [allOk, buildOutputParameters(reviewOperation, { return: condition })];
 }
 
-// TODO: implement remaining handlers
+function getPractitionerId(profileReference?: string): string {
+  const practitionerId = /^Practitioner\/([^/]+)$/.exec(profileReference ?? '')?.[1];
+  if (!practitionerId)
+    throw new OperationOutcomeError(
+      forbiddenOutcome('Diagnosis management requires an authenticated Practitioner profile.')
+    );
+  return practitionerId;
+}
+
+async function authorizePatient(
+  repo: Pick<Repository, 'readResource'>,
+  ctx: ReturnType<typeof getAuthenticatedContext>,
+  patient: Patient,
+  practitionerId: string
+): Promise<void> {
+  const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);
+  verifyProject(practitioner.meta?.project, ctx.project.id);
+  if (practitioner.active === false)
+    throw new OperationOutcomeError(forbiddenOutcome('Inactive Practitioners cannot manage diagnoses.'));
+  if (
+    !ctx.membership.admin &&
+    !patient.generalPractitioner?.some((reference) => reference.reference === `Practitioner/${practitionerId}`)
+  ) {
+    throw new OperationOutcomeError(
+      forbiddenOutcome('Only the Practitioner assigned to this Patient may manage diagnoses.')
+    );
+  }
+}
+
+function getId(
+  reference: Reference | undefined,
+  resourceType: 'Patient' | 'Encounter' | 'Condition'
+): string | undefined {
+  return new RegExp(`^${resourceType}\\/([^/]+)$`).exec(reference?.reference ?? '')?.[1];
+}
+
+function verifyProject(resourceProject: string | undefined, projectId: string): void {
+  if (resourceProject !== projectId)
+    throw new OperationOutcomeError(forbiddenOutcome('Resource belongs to another project.'));
+}
