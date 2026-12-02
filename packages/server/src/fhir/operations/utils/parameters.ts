@@ -148,60 +148,6 @@ function parseStringifiedParameter(
   );
 }
 
-// old implementation, keep for reference
-//       );
-//     }
-// 
-//     parsed[param.name] = Array.isArray(value)
-//       ? value.map((v) => parseStringifiedParameter(v, param))
-//       : parseStringifiedParameter(value, param);
-//   }
-//   return parsed;
-// }
-// 
-// function parseStringifiedParameter(
-//   value: unknown,
-//   param: OperationDefinitionParameter
-// ): number | boolean | string | undefined {
-//   if (typeof value !== 'string') {
-//     return undefined;
-//   }
-// 
-//   switch (param.type) {
-//     case 'integer':
-//     case 'positiveInt':
-//     case 'unsignedInt':
-//       {
-//         const n = Number.parseInt(value, 10);
-//         if (!Number.isNaN(n)) {
-//           return n;
-//         }
-//       }
-//       break;
-//     case 'decimal':
-//       {
-//         const n = Number.parseFloat(value);
-//         if (!Number.isNaN(n)) {
-//           return n;
-//         }
-//       }
-//       break;
-//     case 'boolean':
-//       if (value === 'true') {
-//         return true;
-//       } else if (value === 'false') {
-//         return false;
-//       }
-//       break;
-//     default:
-//       return value;
-//   }
-// 
-//   throw new OperationOutcomeError(
-//     badRequest(`Invalid value '${value}' provided for ${param.type} parameter '${param.name}'`)
-//   );
-// }
-
 function validateInputParam(param: OperationDefinitionParameter, value: unknown): unknown {
   // Check parameter cardinality (min and max)
   const min = param.min ?? 0;
@@ -225,67 +171,6 @@ function validateInputParam(param: OperationDefinitionParameter, value: unknown)
 
   return Array.isArray(value) && max === 1 ? value[0] : value;
 }
-
-// old implementation, keep for reference
-// 
-//   switch (param.type) {
-//     case 'integer':
-//     case 'positiveInt':
-//     case 'unsignedInt':
-//       {
-//         const n = Number.parseInt(value, 10);
-//         if (!Number.isNaN(n)) {
-//           return n;
-//         }
-//       }
-//       break;
-//     case 'decimal':
-//       {
-//         const n = Number.parseFloat(value);
-//         if (!Number.isNaN(n)) {
-//           return n;
-//         }
-//       }
-//       break;
-//     case 'boolean':
-//       if (value === 'true') {
-//         return true;
-//       } else if (value === 'false') {
-//         return false;
-//       }
-//       break;
-//     default:
-//       return value;
-//   }
-// 
-//   throw new OperationOutcomeError(
-//     badRequest(`Invalid value '${value}' provided for ${param.type} parameter '${param.name}'`)
-//   );
-// }
-// 
-// function validateInputParam(param: OperationDefinitionParameter, value: unknown): unknown {
-//   // Check parameter cardinality (min and max)
-//   const min = param.min ?? 0;
-//   const maxStr = param.max ?? '1';
-//   const max = maxStr === '*' ? Number.POSITIVE_INFINITY : Number.parseInt(maxStr, 10);
-//   if (Array.isArray(value)) {
-//     if (value.length < min || value.length > max) {
-//       throw new OperationOutcomeError(
-//         badRequest(
-//           `Expected ${min === max ? maxStr : min + '..' + maxStr} value(s) for input parameter ${param.name}, but ${
-//             value.length
-//           } provided`
-//         )
-//       );
-//     }
-//   } else if (min > 0 && isEmpty(value)) {
-//     throw new OperationOutcomeError(
-//       badRequest(`Expected at least ${min} value(s) for required input parameter '${param.name}'`)
-//     );
-//   }
-// 
-//   return Array.isArray(value) && max === 1 ? value[0] : value;
-// }
 
 export function parseParametersFromDefinitions(
   params: OperationDefinitionParameter[],
@@ -381,68 +266,6 @@ function checkMinMax(param: OperationDefinitionParameter, value: unknown): void 
   }
 }
 
-// TODO: add logging
-// old implementation, keep for reference
-//   }
-// 
-//   return parsed;
-// }
-// 
-// export function buildOutputParameters(operation: OperationDefinition, output: object | undefined): Parameters {
-//   const outputParameters = operation.parameter?.filter((p) => p.use === 'out');
-//   const param1 = outputParameters?.[0];
-//   if (
-//     outputParameters?.length === 1 &&
-//     param1?.name === 'return' &&
-//     isResource(output, param1.type as ResourceType | undefined)
-//   ) {
-//     // Send Resource as output directly, instead of using Parameters format
-//     return output as any;
-//   }
-//   const response: Parameters = {
-//     resourceType: 'Parameters',
-//   };
-//   if (!outputParameters?.length) {
-//     // Send empty Parameters as response
-//     return response;
-//   }
-// 
-//   response.parameter = [];
-//   for (const param of outputParameters) {
-//     const key = param.name ?? '';
-//     const value = (output as Record<string, unknown> | undefined)?.[key];
-//     checkMinMax(param, value);
-//     if (isEmpty(value)) {
-//       continue;
-//     }
-// 
-//     if (Array.isArray(value)) {
-//       for (const val of value.map((v) => makeParameter(param, v))) {
-//         if (val) {
-//           response.parameter.push(val);
-//         }
-//       }
-//     } else {
-//       const val = makeParameter(param, value);
-//       if (val) {
-//         response.parameter.push(val);
-//       }
-//     }
-//   }
-// 
-//   validateResource(response);
-//   return response;
-// }
-// 
-// function checkMinMax(param: OperationDefinitionParameter, value: unknown): void {
-//   const count = Array.isArray(value) ? value.length : +(value !== undefined);
-//   if (param.min && param.min > 0 && count < param.min) {
-//     throw new Error(`Expected ${param.min} or more values for output parameter '${param.name}', got ${count}`);
-//   } else if (param.max && param.max !== '*' && count > Number.parseInt(param.max, 10)) {
-//     throw new Error(`Expected at most ${param.max} values for output parameter '${param.name}', got ${count}`);
-//   }
-// }
-
 function makeParameter(param: OperationDefinitionParameter, value: unknown): ParametersParameter | undefined {
   if (param.part && value && typeof value === 'object') {
     // Handle nested parameters by flattening dictionary object value
@@ -499,43 +322,6 @@ function getParameterType(param: OperationDefinitionParameter): string[] | undef
   );
 }
 
-// old implementation, keep for reference
-//         }
-//       }
-//     }
-// 
-//     return { name: param.name, part: parts };
-//   }
-// 
-//   const type = getParameterType(param);
-//   if (type?.length === 1 && isResourceType(type[0]) && isResource(value, type[0] as ResourceType)) {
-//     // FHIR carries resource-typed parameters in Parameters.parameter.resource, not value[x]
-//     return { name: param.name, resource: value };
-//   }
-//   if (type?.length === 1) {
-//     return { name: param.name, ['value' + capitalize(type[0])]: value };
-//   } else if (isTypedValue(value) && value.value !== undefined) {
-//     if (type?.length && !type.includes(value.type)) {
-//       throw new Error(
-//         `Expected value of type ${type.join(' | ')} for output parameter ${param.name}, got ${value.type}`
-//       );
-//     }
-//     return { name: param.name, ['value' + capitalize(value.type)]: value.value };
-//   }
-//   return undefined;
-// }
-// 
-// function getParameterType(param: OperationDefinitionParameter): string[] | undefined {
-//   if (param.type && param.type !== 'Element') {
-//     return [param.type];
-//   }
-//   return flatMapFilter(param.extension, (e) =>
-//     e.url === 'http://hl7.org/fhir/StructureDefinition/operationdefinition-allowed-type'
-//       ? (e.valueUri as string)
-//       : undefined
-//   );
-// }
-
 /**
  * Clamps a value between minimum and maximum values.
  * @param min - The minimum value.
@@ -547,7 +333,6 @@ export function clamp(min: number, n: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
 
-// TODO: add logging
 export function makeOperationDefinitionParameter(
   use: 'in' | 'out',
   name: string,
@@ -566,7 +351,6 @@ export function makeOperationDefinitionParameter(
   };
 }
 
-// TODO: validate input
 export function getShardIdParam(params: { shardId?: string }): string {
   if (!params.shardId) {
     if (isShardingEnabled()) {
