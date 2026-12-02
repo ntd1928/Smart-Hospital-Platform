@@ -92,41 +92,6 @@ function projectRank(resource: TerminologyResource, ranks: Map<string, number>):
   return (projectId ? ranks.get(projectId) : undefined) ?? Number.MAX_SAFE_INTEGER;
 }
 
-// old implementation, keep for reference
-//   const extendedRepo = repo.withOverrideConfig({ extendedMode: true });
-//   const results = await extendedRepo.searchResources<T>({ resourceType, filters, count: 25 });
-// 
-//   const candidates = options?.ownProjectOnly
-//     ? results.filter((r) => r.meta?.project === repo.currentProject()?.id)
-//     : results;
-//   if (!candidates.length) {
-//     throw new OperationOutcomeError(badRequest(`${resourceType} ${url} not found`));
-//   }
-// 
-//   const ranks = projectRanks(repo);
-//   candidates.sort((a, b) => compareTerminologyResources(a, b, ranks));
-//   return repo.removeHiddenFields(candidates[0]); // May need to strip extended mode
-// }
-// 
-// function projectRanks(repo: Repository): Map<string, number> {
-//   const ranks = new Map<string, number>();
-//   for (const project of repo.getConfig().projects ?? EMPTY) {
-//     if (!ranks.has(project.id)) {
-//       ranks.set(project.id, ranks.size);
-//     }
-//   }
-//   // System repository has no Projects of its own, need to add R4 manually
-//   if (!ranks.has(r4ProjectId)) {
-//     ranks.set(r4ProjectId, ranks.size);
-//   }
-//   return ranks;
-// }
-// 
-// function projectRank(resource: TerminologyResource, ranks: Map<string, number>): number {
-//   const projectId = resource.meta?.project;
-//   return (projectId ? ranks.get(projectId) : undefined) ?? Number.MAX_SAFE_INTEGER;
-// }
-
 /**
  * Orders terminology resources so the most preferred candidate sorts first:
  *   1. Project linking order
@@ -173,49 +138,6 @@ const CODE_SYSTEM_CONTENT_RANK: Record<string, number> = {
   'not-present': 4,
 };
 
-// old implementation, keep for reference
-//  *   3. Most current version (missing version = "current")
-//  *   4. Most recent date (missing date = "current")
-//  *   5. Resource ID, so that selection is stable
-//  * @param a - The first resource to compare.
-//  * @param b - The second resource to compare.
-//  * @param ranks - Project ranks, by Project ID.
-//  * @returns A negative number if `a` sorts first, positive if `b` sorts first, or zero if equivalent.
-//  */
-// function compareTerminologyResources(
-//   a: WithId<TerminologyResource>,
-//   b: WithId<TerminologyResource>,
-//   ranks: Map<string, number>
-// ): number {
-//   return (
-//     projectRank(a, ranks) - projectRank(b, ranks) ||
-//     contentModeRank(a) - contentModeRank(b) ||
-//     compareDescending(a.version, b.version) ||
-//     compareDescending(a.date, b.date) ||
-//     a.id.localeCompare(b.id)
-//   );
-// }
-// 
-// function compareDescending(a: string | undefined, b: string | undefined): number {
-//   if (a === b) {
-//     return 0;
-//   } else if (a === undefined) {
-//     return -1;
-//   } else if (b === undefined) {
-//     return 1;
-//   }
-//   return b.localeCompare(a);
-// }
-// 
-// // Ranks CodeSystem.content by completeness; a lower rank is more complete and therefore preferred.
-// const CODE_SYSTEM_CONTENT_RANK: Record<string, number> = {
-//   complete: 0,
-//   supplement: 1,
-//   fragment: 2,
-//   example: 3,
-//   'not-present': 4,
-// };
-
 /**
  * Ranks a terminology resource by how complete its content is (lower is more complete/preferred).
  * Only CodeSystem has a content mode; other resource types are all ranked equally.
@@ -239,49 +161,6 @@ export function selectCoding(systemId: string, ...code: string[]): SelectQuery {
     .where('system', '=', systemId)
     .where('code', 'IN', code);
 }
-
-// old implementation, keep for reference
-//     return 0;
-//   } else if (a === undefined) {
-//     return -1;
-//   } else if (b === undefined) {
-//     return 1;
-//   }
-//   return b.localeCompare(a);
-// }
-// 
-// // Ranks CodeSystem.content by completeness; a lower rank is more complete and therefore preferred.
-// const CODE_SYSTEM_CONTENT_RANK: Record<string, number> = {
-//   complete: 0,
-//   supplement: 1,
-//   fragment: 2,
-//   example: 3,
-//   'not-present': 4,
-// };
-// 
-// /**
-//  * Ranks a terminology resource by how complete its content is (lower is more complete/preferred).
-//  * Only CodeSystem has a content mode; other resource types are all ranked equally.
-//  * @param resource - The resource to rank.
-//  * @returns The content rank, where a lower value is more preferred.
-//  */
-// function contentModeRank(resource: TerminologyResource): number {
-//   if (resource.resourceType !== 'CodeSystem' || !resource.content) {
-//     return 0;
-//   }
-//   return CODE_SYSTEM_CONTENT_RANK[resource.content] ?? Number.MAX_SAFE_INTEGER;
-// }
-// 
-// export function selectCoding(systemId: string, ...code: string[]): SelectQuery {
-//   return new SelectQuery('Coding')
-//     .column('id')
-//     .column('code')
-//     .column('display')
-//     .column('synonymOf')
-//     .column('language')
-//     .where('system', '=', systemId)
-//     .where('code', 'IN', code);
-// }
 
 export function addPropertyFilter(
   query: SelectQuery,
@@ -345,7 +224,6 @@ export function findAncestor(
     .limit(1);
 }
 
-// NOTE: temporary workaround
 export function getParentProperty(codeSystem: CodeSystem): CodeSystemProperty {
   if (codeSystem.hierarchyMeaning !== 'is-a') {
     throw new OperationOutcomeError(
@@ -357,7 +235,6 @@ export function getParentProperty(codeSystem: CodeSystem): CodeSystemProperty {
   return property ?? { code: codeSystem.hierarchyMeaning ?? 'parent', uri: parentProperty, type: 'code' };
 }
 
-// TODO: refactor this later
 export async function resolveProperty(
   db: PgQueryable,
   codeSystem: WithId<CodeSystem>,
@@ -376,47 +253,6 @@ export async function resolveProperty(
     return undefined;
   }
 }
-
-// old implementation, keep for reference
-//     ])
-//   );
-// 
-//   return new SelectQuery(recursiveCTE)
-//     .addColumns(base.columns)
-//     .withRecursive(recursiveCTE, new Union(base, query))
-//     .where('code', '=', ancestorCode)
-//     .limit(1);
-// }
-// 
-// export function getParentProperty(codeSystem: CodeSystem): CodeSystemProperty {
-//   if (codeSystem.hierarchyMeaning !== 'is-a') {
-//     throw new OperationOutcomeError(
-//       badRequest(`Invalid filter: CodeSystem ${codeSystem.url} does not have an is-a hierarchy`)
-//     );
-//   }
-//   const property = codeSystem.property?.find((p) => p.uri === parentProperty);
-//   // Implicit parent property for hierarchical CodeSystems
-//   return property ?? { code: codeSystem.hierarchyMeaning ?? 'parent', uri: parentProperty, type: 'code' };
-// }
-// 
-// export async function resolveProperty(
-//   db: PgQueryable,
-//   codeSystem: WithId<CodeSystem>,
-//   property: CodeSystemProperty
-// ): Promise<WithId<CodeSystemProperty> | undefined> {
-//   const query = new SelectQuery('CodeSystem_Property')
-//     .column('id')
-//     .where('system', '=', codeSystem.id)
-//     .where('code', '=', property.code);
-// 
-//   const id: string | undefined = (await query.execute(db))[0]?.id;
-//   if (id) {
-//     property.id = id;
-//     return property as WithId<CodeSystemProperty>;
-//   } else {
-//     return undefined;
-//   }
-// }
 
 /**
  * Extends a query to select descendants of a given coding.
