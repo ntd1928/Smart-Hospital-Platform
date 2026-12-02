@@ -323,38 +323,6 @@ async function includeInExpansion(
   addExpansionItems(results as ExpansionRow[], expansion, codeSystem);
 }
 
-// old implementation, keep for reference
-//       )
-//     : EMPTY;
-// 
-//   const result = new Array<Coding | undefined>(codings.length);
-//   overriddenIndexes.forEach((index, i) => (result[index] = overridden[i]));
-//   translatedIndexes.forEach((index, i) => (result[index] = translated[i]));
-//   return result;
-// }
-// 
-// async function includeInExpansion(
-//   include: ValueSetComposeInclude,
-//   expansion: ValueSetExpansionContains[],
-//   codeSystem: WithId<CodeSystem>,
-//   params: ValueSetExpandParameters
-// ): Promise<void> {
-//   const db = getAuthenticatedContext().repo.getDatabaseClient(
-//     // for non resource tables derived from CodeSystem, e.g. Coding and CodeSystem_Property
-//     repoAccess.sqlRead('CodeSystem', { source: 'expand.includeInExpansion' })
-//   );
-//   await hydrateCodeSystemProperties(db, codeSystem);
-// 
-//   const strategy = await chooseParentFilterStrategy(db, include, codeSystem, params);
-//   const query = expansionQuery(include, codeSystem, params, strategy);
-//   if (!query) {
-//     return;
-//   }
-// 
-//   const results = await query.execute(db);
-//   addExpansionItems(results as ExpansionRow[], expansion, codeSystem);
-// }
-
 interface ExpansionRow {
   code: string;
   display: string | null;
@@ -395,7 +363,6 @@ export function addExpansionItems(
   }
 }
 
-// TODO: add logging
 /**
  * Hydrate property IDs to optimize expensive DB queries.
  * @param db - Database connection
@@ -492,7 +459,6 @@ function applyValueSetFilters(
   return query;
 }
 
-// FIXME: handle error case properly
 /**
  * Strategy for resolving an `is-a`/`descendent-of` include combined with a text filter.
  * - `ancestor`: correlated `EXISTS(findAncestor …)` per trigram candidate — best for selective filters
@@ -570,53 +536,276 @@ function buildFilterPredicate(
   return new Condition(new Column(tableName, 'code'), 'IN_SUBQUERY', candidates);
 }
 
-// old implementation, keep for reference
-//  */
-// function buildFilterPredicate(
-//   codeSystem: WithId<CodeSystem>,
-//   filterText: string,
-//   tableName: string,
-//   displayLanguage?: string
-// ): Expression {
-//   // Below 3 characters the display-substring branch cannot use the trigram GIN index
-//   // (a substring needs at least one full trigram), so match on the code alone.
-//   const matchDisplay = filterText.length >= MIN_SUBSTRING_FILTER_LENGTH;
-// 
-//   // Restrict the `code` branch to canonical rows: synonyms for the same code are redundant. This scoping lets the planner
-//   // use the partial `(system, lower(code)) WHERE "synonymOf" IS NULL` index, keeping the `code` branch of the query plan
-//   // well-indexed. The `display` branch intentionally still matches synonym rows, so alternate terms remain searchable.
-//   if (!displayLanguage) {
-//     const codeCondition = new Conjunction([
-//       buildCodeMatch(filterText, tableName),
-//       new Condition(new Column(tableName, 'synonymOf'), '=', null),
-//     ]);
-//     return matchDisplay ? new Disjunction([codeCondition, buildDisplayMatch(filterText, tableName)]) : codeCondition;
-//   }
-// 
-//   // The display to match against lives on the translation rows, which the canonical-row anchor in
-//   // applyExpansionFilters excludes, so collect matching codes in a subquery and semi-join the outer query onto it
-//   const codeArm = new SelectQuery('Coding')
-//     .column('code')
-//     .where('system', '=', codeSystem.id)
-//     .where('synonymOf', '=', null)
-//     .whereExpr(buildCodeMatch(filterText, 'Coding'));
-//   let candidates: Expression = codeArm;
-//   if (matchDisplay) {
-//     const displayArm = new SelectQuery('Coding')
-//       .column('code')
-//       .where('system', '=', codeSystem.id)
-//       .where('language', '=', displayLanguage)
-//       .whereExpr(buildDisplayMatch(filterText, 'Coding'));
-//     // UNION ALL: the semi-join below makes duplicate candidate codes irrelevant, so skip the dedup pass
-//     candidates = new Union(codeArm, displayArm).all();
-//   }
-//   return new Condition(new Column(tableName, 'code'), 'IN_SUBQUERY', candidates);
-// }
-
 function buildCodeMatch(filterText: string, tableName: string): Expression {
   return isCodePrefixFilter(filterText)
     ? new Condition(new Column(tableName, 'code'), 'LOWER_LIKE', `${escapeLikeString(filterText)}%`)
     : new Condition(new Column(tableName, 'code'), '=', filterText);
 }
 
-// TODO: implement remaining handlers
+function buildDisplayMatch(filterText: string, tableName: string): Expression {
+  const conditions = filterWords(filterText).map(
+    (word) => new Condition(new Column(tableName, 'display'), 'UNACCENT_ILIKE', `%${escapeLikeString(word)}%`)
+  );
+  return new Conjunction(conditions);
+}
+
+function buildDisplayMatchRank(filterText: string, tableName: string): Expression {
+  return new Conjunction(
+    filterWords(filterText).map((word) => {
+      const pattern = `%${escapeLikeString(word)}%`;
+      return new Disjunction([
+        new Condition(new Column(tableName, 'display'), 'ILIKE', pattern), // Cheaper check first to short-circuit
+        new Condition(new Column(tableName, 'display'), 'UNACCENT_ILIKE', pattern),
+      ]);
+    })
+  );
+}
+
+/**
+ * Anchors the query on canonical rows and attaches each code's translation in the requested language, replacing
+ * the projected display with the translated one. Codes without a translation drop out of the expansion, since the
+ * join is an inner one.
+ * @param query - The expansion query, projecting the columns of `ExpansionRow`.
+ * @param codeSystem - The CodeSystem being expanded (with resolved id).
+ * @param displayLanguage - The requested display language.
+ * @param filterText - The `filter` parameter value, if any, used to choose among a code's designations.
+ * @returns The column holding the translated display, for use in ordering.
+ */
+function joinTranslation(
+  query: SelectQuery,
+  codeSystem: WithId<CodeSystem>,
+  displayLanguage: string,
+  filterText?: string
+): Column {
+  // Staying anchored on canonical rows keeps the property and hierarchy filters working against a single row per code
+  const anchorAlias = query.effectiveTableName;
+  query.where(new Column(anchorAlias, 'synonymOf'), '=', null);
+
+  const innerAlias = 'translation';
+  const translation = new SelectQuery('Coding', undefined, innerAlias)
+    .column(new Column(innerAlias, 'display'))
+    .column(new Column(innerAlias, 'language'))
+    .where(new Column(innerAlias, 'system'), '=', codeSystem.id)
+    .where(new Column(innerAlias, 'code'), '=', new Column(anchorAlias, 'code'))
+    .where(new Column(innerAlias, 'language'), '=', displayLanguage);
+
+  if (filterText && filterText.length >= MIN_SUBSTRING_FILTER_LENGTH) {
+    translation.orderByExpr(buildDisplayMatchRank(filterText, innerAlias), true);
+  }
+  translation.orderBy(new Column(innerAlias, 'id')).limit(1);
+
+  const translationAlias = query.getNextJoinAlias();
+  query.join('INNER JOIN LATERAL', translation, translationAlias, new Constant('true'));
+
+  const displayColumn = new Column(translationAlias, 'display');
+  query
+    .clearColumns() // Replace rather than append: the descendant CTE projects its own display/language columns
+    .column(new Column(anchorAlias, 'id'))
+    .column(new Column(anchorAlias, 'code'))
+    .column(displayColumn)
+    .column(new Column(translationAlias, 'language'))
+    .column(new Column(anchorAlias, 'synonymOf')); // Always NULL, per the canonical-row anchor above
+  return displayColumn;
+}
+
+/**
+ * Counts, up to `limit`, the codes in a CodeSystem whose display/code matches the filter text.
+ * Used to choose the parent-filter strategy.
+ * @param db - Database client.
+ * @param codeSystem - The CodeSystem being expanded (with resolved id).
+ * @param filterText - The `filter` parameter value.
+ * @param limit - Upper bound on the count (candidates beyond this don't change the decision).
+ * @param displayLanguage - The requested display language, if any.
+ * @returns The number of matching candidate codes, capped at `limit`.
+ */
+export async function countCandidatesBounded(
+  db: PgQueryable,
+  codeSystem: WithId<CodeSystem>,
+  filterText: string,
+  limit: number,
+  displayLanguage?: string
+): Promise<number> {
+  const inner = new SelectQuery('Coding')
+    .column('id')
+    .where('system', '=', codeSystem.id)
+    .where('synonymOf', '=', null)
+    .whereExpr(buildFilterPredicate(codeSystem, filterText, 'Coding', displayLanguage))
+    .limit(limit);
+  const countQuery = new SelectQuery('c', inner).raw('COUNT(*)::int AS "count"');
+  const rows = await countQuery.execute(db);
+  return rows[0]?.count ?? 0;
+}
+
+/**
+ * Chooses the parent-filter strategy for an include. Only applies to a single `is-a`/`descendent-of` filter
+ * combined with a text filter of at least 3 characters.
+ * A bounded candidate count decides between walking ancestors (selective filter) and materializing the subtree
+ * (broad filter), or undefined otherwise when the decision is not applicable.
+ * @param db - Database client.
+ * @param include - The ValueSet compose include being expanded.
+ * @param codeSystem - The CodeSystem being expanded (with resolved id).
+ * @param params - The expand parameters (notably `filter`).
+ * @returns The chosen strategy, or undefined when the cost-based choice does not apply.
+ */
+async function chooseParentFilterStrategy(
+  db: PgQueryable,
+  include: ValueSetComposeInclude,
+  codeSystem: WithId<CodeSystem>,
+  params: ValueSetExpandParameters
+): Promise<ParentFilterStrategy | undefined> {
+  const filterText = params.filter;
+  if (!filterText || filterText.length < MIN_SUBSTRING_FILTER_LENGTH || include.filter?.length !== 1) {
+    return undefined;
+  }
+  const op = include.filter[0].op;
+  if (op !== 'is-a' && op !== 'descendent-of') {
+    return undefined;
+  }
+
+  const count = await countCandidatesBounded(
+    db,
+    codeSystem,
+    filterText,
+    CANDIDATE_THRESHOLD + 1,
+    params.displayLanguage
+  );
+  return count > CANDIDATE_THRESHOLD ? 'descendant' : 'ancestor';
+}
+
+export function addParentFilter(
+  query: SelectQuery,
+  codeSystem: WithId<CodeSystem>,
+  condition: ValueSetComposeIncludeFilter,
+  parentProperty: WithId<CodeSystemProperty>,
+  params?: ValueSetExpandParameters,
+  strategy: ParentFilterStrategy = 'ancestor'
+): SelectQuery | undefined {
+  if (params?.filter && strategy === 'ancestor') {
+    if (params.filter.length < MIN_SUBSTRING_FILTER_LENGTH) {
+      return undefined; // Must specify minimum filter length to make this expensive query workable
+    }
+
+    const base = new SelectQuery('Coding', undefined, 'origin')
+      .column('id')
+      .column('code')
+      .column('display')
+      .column('synonymOf')
+      .column('language')
+      .where(new Column('origin', 'system'), '=', codeSystem.id)
+      .where(new Column('origin', 'code'), '=', new Column('Coding', 'code'));
+
+    // For a selective text filter, test ancestry per candidate row: the trigram-matched set is small, so a
+    // correlated EXISTS(walk up to the ancestor) is cheaper than materializing the whole subtree.
+    const ancestorQuery = findAncestor(base, codeSystem, parentProperty, condition.value);
+    query.whereExpr(new SqlFunction('EXISTS', [ancestorQuery]));
+  } else {
+    // No filter, or a broad text filter over a large subtree: materialize the descendant set once
+    // and let applyExpansionFilters filter within it, instead of walking ancestors for every candidate
+    query = addDescendants(query, codeSystem, parentProperty, condition.value);
+  }
+  if (condition.op !== 'is-a') {
+    query.where(new Column(query.effectiveTableName, 'code'), '!=', condition.value);
+  }
+  return query;
+}
+
+function applyExpansionFilters(
+  query: SelectQuery | undefined,
+  codeSystem: WithId<CodeSystem>,
+  params: ValueSetExpandParameters
+): SelectQuery | undefined {
+  if (!query) {
+    return undefined;
+  }
+
+  const tableAlias = query.effectiveTableName;
+  const displayColumn = params.displayLanguage
+    ? joinTranslation(query, codeSystem, params.displayLanguage, params.filter)
+    : new Column(tableAlias, 'display');
+
+  if (!params.displayLanguage && !params.includeDesignations) {
+    // Include translations of codes only by request
+    query.where('language', '=', null);
+  }
+
+  if (params.filter) {
+    const filterText = params.filter;
+    query
+      .whereExpr(buildFilterPredicate(codeSystem, filterText, tableAlias, params.displayLanguage))
+      // Surface exact code match ahead of longer prefix and code-only matches, which would otherwise sort arbitrarily
+      .orderByExpr(new Condition(new Column(tableAlias, 'code'), '=', filterText), true)
+      .orderByExpr(
+        new SqlFunction('strict_word_similarity', [unaccent(displayColumn), unaccent(new Parameter(filterText))]),
+        true
+      )
+      // Final tiebreaker so the overall order is deterministic
+      .orderBy(new Column(tableAlias, 'code'));
+  }
+
+  if (params.excludeNotForUI) {
+    query = addAbstractFilter(query, codeSystem);
+  }
+
+  query.limit((params.count ?? MAX_EXPANSION_SIZE) + 1).offset(params.offset ?? 0);
+  return query;
+}
+
+function addAbstractFilter(query: SelectQuery, codeSystem: WithId<CodeSystem>): SelectQuery {
+  const property = codeSystem.property?.find((p) => p.uri === abstractProperty);
+  if (!property?.id) {
+    return query; // Cannot add database filter; all found Coding rows must be considered selectable
+  }
+
+  // LEFT JOIN to check if abstract property is present
+  const propertyTable = query.getNextJoinAlias();
+  query.join(
+    'LEFT JOIN',
+    'Coding_Property',
+    propertyTable,
+    new Conjunction([
+      new Condition(new Column(query.effectiveTableName, 'id'), '=', new Column(propertyTable, 'coding')),
+      new Condition(new Column(propertyTable, 'property'), '=', property.id),
+    ])
+  );
+  // Only return Coding rows where the property is NOT present
+  query.where(new Column(propertyTable, 'value'), '=', null);
+
+  return query;
+}
+
+function unaccent(expr: Expression): Expression {
+  return new SqlFunction(MedplumUnaccentFn.name, [expr]);
+}
+
+/**
+ * In-memory counterpart of {@link buildFilterPredicate}, for enumerated concepts and stored expansions.
+ * @param code - The concept's code.
+ * @param display - The concept's display text.
+ * @param filterText - The `filter` parameter value.
+ * @returns True when the concept matches the filter.
+ */
+function matchesTextFilter(code: string | undefined, display: string | undefined, filterText: string): boolean {
+  if (code) {
+    const codeMatches = isCodePrefixFilter(filterText)
+      ? code.toLowerCase().startsWith(filterText.toLowerCase())
+      : code === filterText;
+    if (codeMatches) {
+      return true;
+    }
+  }
+  if (!display || !isCodePrefixFilter(filterText)) {
+    return false;
+  }
+  const foldedDisplay = foldText(display);
+  return filterWords(foldText(filterText)).every((word) => foldedDisplay.includes(word));
+}
+
+function getDisplayText(
+  concept: ValueSetComposeIncludeConcept | ValueSetExpansionContains | Coding,
+  language?: string
+): string | undefined {
+  if (language) {
+    return (concept as ValueSetExpansionContains).designation?.find((d) => d.language === language)?.value;
+  }
+  return concept.display;
+}
