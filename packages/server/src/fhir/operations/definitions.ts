@@ -18,28 +18,6 @@ export function getOperationDefinition(resourceType: ResourceType, code: string)
   return opDef;
 }
 
-// FIXME: handle error case properly
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import { arrayify, OperationOutcomeError, serverError } from '@medplum/core';
-// import { readJson } from '@medplum/definitions';
-// import type { Bundle, OperationDefinition, ResourceType, StructureDefinition } from '@medplum/fhirtypes';
-// 
-// const operationDefinitions = (
-//   readJson('fhir/r4/profiles-resources.json') as Bundle<StructureDefinition | OperationDefinition>
-// ).entry
-//   ?.filter((e) => e.resource?.resourceType === 'OperationDefinition')
-//   ?.map((e) => e.resource as OperationDefinition);
-// 
-// export function getOperationDefinition(resourceType: ResourceType, code: string): OperationDefinition {
-//   const opDef = operationDefinitions?.find((od) => od.resource?.includes(resourceType) && od.code === code);
-//   if (!opDef) {
-//     throw new OperationOutcomeError(serverError(new Error('OperationDefinition not found')));
-//   }
-//   return opDef;
-// }
-
 type OperationDefinitionResource = ResourceType | ResourceType[];
 
 export type OperationDefinitionScope =
@@ -55,44 +33,6 @@ export type MakeOperationDefinitionOptions = Omit<
   kind?: OperationDefinition['kind']; // make kind optional since a default is provided
   status?: OperationDefinition['status']; // make status optional since a default is provided
 };
-
-// NOTE: temporary workaround
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-License-Identifier: Apache-2.0
-// import { arrayify, OperationOutcomeError, serverError } from '@medplum/core';
-// import { readJson } from '@medplum/definitions';
-// import type { Bundle, OperationDefinition, ResourceType, StructureDefinition } from '@medplum/fhirtypes';
-// 
-// const operationDefinitions = (
-//   readJson('fhir/r4/profiles-resources.json') as Bundle<StructureDefinition | OperationDefinition>
-// ).entry
-//   ?.filter((e) => e.resource?.resourceType === 'OperationDefinition')
-//   ?.map((e) => e.resource as OperationDefinition);
-// 
-// export function getOperationDefinition(resourceType: ResourceType, code: string): OperationDefinition {
-//   const opDef = operationDefinitions?.find((od) => od.resource?.includes(resourceType) && od.code === code);
-//   if (!opDef) {
-//     throw new OperationOutcomeError(serverError(new Error('OperationDefinition not found')));
-//   }
-//   return opDef;
-// }
-// 
-// type OperationDefinitionResource = ResourceType | ResourceType[];
-// 
-// export type OperationDefinitionScope =
-//   | { scope: 'system'; resource?: never }
-//   | { scope: 'type'; resource: OperationDefinitionResource }
-//   | { scope: 'instance'; resource: OperationDefinitionResource }
-//   | { scope: 'type-and-instance'; resource: OperationDefinitionResource };
-// 
-// export type MakeOperationDefinitionOptions = Omit<
-//   OperationDefinition,
-//   'resource' | 'resourceType' | 'kind' | 'status' | 'system' | 'type' | 'instance'
-// > & {
-//   kind?: OperationDefinition['kind']; // make kind optional since a default is provided
-//   status?: OperationDefinition['status']; // make status optional since a default is provided
-// };
 
 /**
  * Creates an OperationDefinition resource from a given scope and partial OperationDefinition object.
@@ -122,4 +62,15 @@ export function makeOperationDefinition(
   };
 }
 
-// TODO: implement remaining handlers
+const operationScopeFlags = {
+  system: { system: true, type: false, instance: false },
+  type: { system: false, type: true, instance: false },
+  instance: { system: false, type: false, instance: true },
+  'type-and-instance': { system: false, type: true, instance: true },
+} satisfies Record<OperationDefinitionScope['scope'], Pick<OperationDefinition, 'system' | 'type' | 'instance'>>;
+
+function getOperationScopeFlags(
+  scope: OperationDefinitionScope['scope']
+): Pick<OperationDefinition, 'system' | 'type' | 'instance'> {
+  return operationScopeFlags[scope];
+}
