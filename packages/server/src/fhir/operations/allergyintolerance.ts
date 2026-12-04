@@ -101,47 +101,6 @@ export async function allergyIntoleranceRecordHandler(req: FhirRequest): Promise
   return [allOk, buildOutputParameters(recordOperation, { return: allergy })];
 }
 
-// old implementation, keep for reference
-//   if (onset !== undefined && !Number.isFinite(onset)) return [badRequest('Allergy onset date is invalid.')];
-// 
-//   const allergy = await ctx.systemRepo.ensureInTransaction(
-//     async (txRepo) => {
-//       const patient = await txRepo.readResource<Patient>('Patient', patientId);
-//       verifyProject(patient.meta?.project, ctx.project.id);
-//       if (patient.active === false)
-//         throw new OperationOutcomeError(conflict('Cannot record an allergy for an inactive Patient.'));
-//       await authorizePatient(txRepo, ctx, patient, practitionerId);
-//       const at = new Date().toISOString();
-//       const saved: AllergyIntolerance = {
-//         ...input,
-//         patient: { reference: `Patient/${patientId}` },
-//         recorder: { reference: `Practitioner/${practitionerId}` },
-//         recordedDate: at,
-//         clinicalStatus: {
-//           coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }],
-//         },
-//         verificationStatus: {
-//           coding: [
-//             { system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-verification', code: verification },
-//           ],
-//         },
-//         note: [
-//           {
-//             time: at,
-//             text: `Dị ứng được ghi nhận bởi Practitioner/${practitionerId} với trạng thái xác minh ${verification}.`,
-//             authorReference: { reference: `Practitioner/${practitionerId}` },
-//           },
-//         ],
-//       };
-//       delete saved.id;
-//       saved.meta = { project: ctx.project.id };
-//       return txRepo.createResource(saved);
-//     },
-//     { resourceTypes: ['AllergyIntolerance', 'Patient', 'Practitioner'], source: 'allergyintolerance.record' }
-//   );
-//   return [allOk, buildOutputParameters(recordOperation, { return: allergy })];
-// }
-
 /** Reviews verification or clinical status with a reason, per-resource lock, and actor audit. */
 export async function allergyIntoleranceReviewHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
@@ -243,7 +202,6 @@ export async function allergyIntoleranceReviewHandler(req: FhirRequest): Promise
   return [allOk, buildOutputParameters(reviewOperation, { return: allergy })];
 }
 
-// FIXME: handle error case properly
 function getPractitionerId(profileReference?: string): string {
   const practitionerId = /^Practitioner\/([^/]+)$/.exec(profileReference ?? '')?.[1];
   if (!practitionerId)
@@ -273,48 +231,9 @@ async function authorizePatient(
   }
 }
 
-// NOTE: temporary workaround
 function getId(reference: Reference | undefined, resourceType: 'Patient' | 'AllergyIntolerance'): string | undefined {
   return new RegExp(`^${resourceType}\/([^/]+)$`).exec(reference?.reference ?? '')?.[1];
 }
-
-// old implementation, keep for reference
-//   );
-//   return [allOk, buildOutputParameters(reviewOperation, { return: allergy })];
-// }
-// 
-// function getPractitionerId(profileReference?: string): string {
-//   const practitionerId = /^Practitioner\/([^/]+)$/.exec(profileReference ?? '')?.[1];
-//   if (!practitionerId)
-//     throw new OperationOutcomeError(
-//       forbiddenOutcome('Allergy management requires an authenticated Practitioner profile.')
-//     );
-//   return practitionerId;
-// }
-// 
-// async function authorizePatient(
-//   repo: Pick<Repository, 'readResource'>,
-//   ctx: ReturnType<typeof getAuthenticatedContext>,
-//   patient: Patient,
-//   practitionerId: string
-// ): Promise<void> {
-//   const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);
-//   verifyProject(practitioner.meta?.project, ctx.project.id);
-//   if (practitioner.active === false)
-//     throw new OperationOutcomeError(forbiddenOutcome('Inactive Practitioners cannot manage allergies.'));
-//   if (
-//     !ctx.membership.admin &&
-//     !patient.generalPractitioner?.some((reference) => reference.reference === `Practitioner/${practitionerId}`)
-//   ) {
-//     throw new OperationOutcomeError(
-//       forbiddenOutcome('Only the Practitioner assigned to this Patient may manage allergies.')
-//     );
-//   }
-// }
-// 
-// function getId(reference: Reference | undefined, resourceType: 'Patient' | 'AllergyIntolerance'): string | undefined {
-//   return new RegExp(`^${resourceType}\/([^/]+)$`).exec(reference?.reference ?? '')?.[1];
-// }
 
 function verifyProject(resourceProject: string | undefined, projectId: string): void {
   if (resourceProject !== projectId)
