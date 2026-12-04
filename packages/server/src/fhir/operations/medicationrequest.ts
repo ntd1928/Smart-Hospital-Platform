@@ -244,7 +244,6 @@ export async function medicationRequestUpdateStatusHandler(req: FhirRequest): Pr
   return [allOk, buildOutputParameters(updateOperation, { return: request })];
 }
 
-// FIXME: check null values
 function getStaffPractitioner(profileReference?: string): string {
   const id = /^Practitioner\/([^/]+)$/.exec(profileReference ?? '')?.[1];
   if (!id)
@@ -274,50 +273,6 @@ async function authorizePatient(
   }
 }
 
-// old implementation, keep for reference
-//             { time: at, text: description, authorReference: { reference: `Practitioner/${practitionerId}` } },
-//           ],
-//         },
-//         current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
-//       );
-//     },
-//     {
-//       resourceTypes: ['MedicationRequest', 'MedicationAdministration', 'Patient', 'Practitioner'],
-//       source: 'medicationrequest.updateStatus',
-//     }
-//   );
-//   return [allOk, buildOutputParameters(updateOperation, { return: request })];
-// }
-// 
-// function getStaffPractitioner(profileReference?: string): string {
-//   const id = /^Practitioner\/([^/]+)$/.exec(profileReference ?? '')?.[1];
-//   if (!id)
-//     throw new OperationOutcomeError(
-//       forbiddenOutcome('Medication orders require an authenticated Practitioner profile.')
-//     );
-//   return id;
-// }
-// 
-// async function authorizePatient(
-//   repo: Pick<Repository, 'readResource'>,
-//   ctx: ReturnType<typeof getAuthenticatedContext>,
-//   patient: Patient,
-//   practitionerId: string
-// ): Promise<void> {
-//   const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);
-//   assertProject(practitioner.meta?.project, ctx.project.id);
-//   if (practitioner.active === false || patient.active === false)
-//     throw new OperationOutcomeError(forbiddenOutcome('Inactive profiles cannot manage medication orders.'));
-//   if (
-//     !ctx.membership.admin &&
-//     !patient.generalPractitioner?.some((reference) => reference.reference === `Practitioner/${practitionerId}`)
-//   ) {
-//     throw new OperationOutcomeError(
-//       forbiddenOutcome('Only the Practitioner assigned to this Patient may manage medication orders.')
-//     );
-//   }
-// }
-
 function getId(reference: Reference | undefined, resourceType: string): string | undefined {
   return new RegExp(`^${resourceType}/([^/]+)$`).exec(reference?.reference ?? '')?.[1];
 }
@@ -326,48 +281,6 @@ function assertProject(resourceProject: string | undefined, projectId: string): 
   if (resourceProject !== projectId)
     throw new OperationOutcomeError(forbiddenOutcome('Resource belongs to another project.'));
 }
-
-// old implementation, keep for reference
-//   return [allOk, buildOutputParameters(updateOperation, { return: request })];
-// }
-// 
-// function getStaffPractitioner(profileReference?: string): string {
-//   const id = /^Practitioner\/([^/]+)$/.exec(profileReference ?? '')?.[1];
-//   if (!id)
-//     throw new OperationOutcomeError(
-//       forbiddenOutcome('Medication orders require an authenticated Practitioner profile.')
-//     );
-//   return id;
-// }
-// 
-// async function authorizePatient(
-//   repo: Pick<Repository, 'readResource'>,
-//   ctx: ReturnType<typeof getAuthenticatedContext>,
-//   patient: Patient,
-//   practitionerId: string
-// ): Promise<void> {
-//   const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);
-//   assertProject(practitioner.meta?.project, ctx.project.id);
-//   if (practitioner.active === false || patient.active === false)
-//     throw new OperationOutcomeError(forbiddenOutcome('Inactive profiles cannot manage medication orders.'));
-//   if (
-//     !ctx.membership.admin &&
-//     !patient.generalPractitioner?.some((reference) => reference.reference === `Practitioner/${practitionerId}`)
-//   ) {
-//     throw new OperationOutcomeError(
-//       forbiddenOutcome('Only the Practitioner assigned to this Patient may manage medication orders.')
-//     );
-//   }
-// }
-// 
-// function getId(reference: Reference | undefined, resourceType: string): string | undefined {
-//   return new RegExp(`^${resourceType}/([^/]+)$`).exec(reference?.reference ?? '')?.[1];
-// }
-// 
-// function assertProject(resourceProject: string | undefined, projectId: string): void {
-//   if (resourceProject !== projectId)
-//     throw new OperationOutcomeError(forbiddenOutcome('Resource belongs to another project.'));
-// }
 
 function getAllergyName(allergy: AllergyIntolerance): string {
   return allergy.code?.text ?? allergy.code?.coding?.[0]?.display ?? 'Unspecified allergen';
