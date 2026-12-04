@@ -214,4 +214,112 @@ export async function medicationAdministrationRecordHandler(req: FhirRequest): P
   return [allOk, buildOutputParameters(recordOperation, { return: administration })];
 }
 
-// TODO: implement remaining handlers
+/** Marks an administration entered-in-error without deleting the original clinical record. */
+export async function medicationAdministrationUpdateHandler(req: FhirRequest): Promise<FhirResponse> {
+  const ctx = getAuthenticatedContext();
+  const practitionerId = /^Practitioner\/([^/]+)$/.exec(ctx.profile.reference ?? '')?.[1];
+  if (!practitionerId)
+    throw new OperationOutcomeError(
+      forbiddenOutcome('Only authenticated Practitioner profiles may review medication administration.')
+    );
+  const params = parseInputParameters<{ administration: Reference; status: string; reason: string }>(
+    updateOperation,
+    req
+  );
+  const administrationId = getId(params.administration, 'MedicationAdministration');
+  const reason = params.reason.trim();
+  if (!administrationId) return [badRequest('A MedicationAdministration reference is required.')];
+  if (params.status !== 'entered-in-error') return [badRequest('Only entered-in-error correction is supported.')];
+  if (!reason || reason.length > 500) return [badRequest('A correction reason of 1–500 characters is required.')];
+
+  const administration = await ctx.systemRepo.ensureInTransaction(
+    async (txRepo) => {
+      await txRepo.executeRawSql(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`${ctx.project.id}:MedicationAdministration:${administrationId}`],
+        {
+          resourceTypes: ['MedicationAdministration'],
+          operation: 'write',
+          mode: DatabaseMode.WRITER,
+          source: 'medicationadministration.updateLock',
+        }
+      );
+      const current = await txRepo.readResource<MedicationAdministration>('MedicationAdministration', administrationId);
+      verifyProject(current.meta?.project, ctx.project.id);
+      if (!['completed', 'not-done'].includes(current.status ?? ''))
+        throw new OperationOutcomeError(
+          conflict(
+            'Only a completed or not-done MedicationAdministration can be corrected; entered-in-error records are immutable.'
+          )
+        );
+      const patientId = getId(current.subject, 'Patient');
+      if (!patientId)
+        throw new OperationOutcomeError(badRequest('MedicationAdministration must reference one Patient.'));
+      const patient = await txRepo.readResource<Patient>('Patient', patientId);
+      verifyProject(patient.meta?.project, ctx.project.id);
+      const practitioner = await txRepo.readResource<Practitioner>('Practitioner', practitionerId);
+      verifyProject(practitioner.meta?.project, ctx.project.id);
+      if (practitioner.active === false)
+        throw new OperationOutcomeError(
+          forbiddenOutcome('Inactive Practitioners cannot review medication administration.')
+        );
+      if (
+        !ctx.membership.admin &&
+        !patient.generalPractitioner?.some((reference) => reference.reference === `Practitioner/${practitionerId}`)
+      ) {
+        throw new OperationOutcomeError(
+          forbiddenOutcome('Only the Practitioner assigned to this Patient may review medication administration.')
+        );
+      }
+      const at = new Date().toISOString();
+      return txRepo.updateResource<MedicationAdministration>(
+        {
+          ...current,
+          status: 'entered-in-error',
+          note: [
+            ...(current.note ?? []),
+            {
+              time: at,
+              text: `MedicationAdministration marked entered-in-error; original data retained. Reason: ${reason}`,
+              authorReference: { reference: `Practitioner/${practitionerId}` },
+            },
+          ],
+        },
+        current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
+      );
+    },
+    {
+      resourceTypes: ['MedicationAdministration', 'Patient', 'Practitioner'],
+      source: 'medicationadministration.update',
+    }
+  );
+  return [allOk, buildOutputParameters(updateOperation, { return: administration })];
+}
+
+function getId(
+  reference: Reference | undefined,
+  resourceType: 'Patient' | 'MedicationRequest' | 'Medication' | 'Encounter' | 'MedicationAdministration'
+): string | undefined {
+  return new RegExp(`^${resourceType}\\/([^/]+)$`).exec(reference?.reference ?? '')?.[1];
+}
+
+function verifyProject(resourceProject: string | undefined, projectId: string): void {
+  if (resourceProject !== projectId)
+    throw new OperationOutcomeError(forbiddenOutcome('Resource belongs to another project.'));
+}
+
+function matchesMedication(
+  ordered: MedicationAdministration['medicationCodeableConcept'],
+  administered: MedicationAdministration['medicationCodeableConcept']
+): boolean {
+  if (!administered) return false;
+  const orderedCodes =
+    ordered?.coding?.filter((coding) => coding.code).map((coding) => `${coding.system ?? ''}|${coding.code}`) ?? [];
+  const administeredCodes =
+    administered.coding?.filter((coding) => coding.code).map((coding) => `${coding.system ?? ''}|${coding.code}`) ?? [];
+  if (orderedCodes.length && administeredCodes.length)
+    return orderedCodes.some((code) => administeredCodes.includes(code));
+  const orderedText = ordered?.text?.trim().toLocaleLowerCase();
+  const administeredText = administered.text?.trim().toLocaleLowerCase();
+  return Boolean(orderedText && administeredText && orderedText === administeredText);
+}
