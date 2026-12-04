@@ -1,7 +1,5 @@
 # AWS staging infrastructure
 
-> Draft - work in progress
-
 This CDK baseline defines an AWS network and application stack for Smart Hospital. It adapts AWS infrastructure patterns from Medplum's `packages/cdk` at commit `9cefcc93856c171cfacc630c7e8a66905919809f` (Medplum 5.2.14). Source attribution and the separate application runtime pin are recorded in [UPSTREAM.md](../../docs/architecture/UPSTREAM.md). The application remains on Medplum 5.2.7.
 
 The CDK library and CLI are pinned to 2.278.0 and 2.1149.0. The upstream checkout uses an earlier CDK library; the infrastructure package uses the current patched release for its own code.
@@ -122,41 +120,36 @@ The WAF web ACL on the load balancer applies, in order: a per-IP rate limit (`wa
 
 Noncurrent S3 object versions and expired delete markers are removed after 30 days, so an overwritten or deleted Binary can be restored from a previous version for 30 days.
 
-## Old notes (outdated)
+## AI provider key
 
-> 
-> | Alarm                                                                  | Condition                                                                                                   |
-> | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-> | `ApiTargetHealthAlarm`                                                 | No healthy API target for 2 minutes. Notifications are disabled while `desiredCount` is 0.                  |
-> | `Api5xxRateAlarm`                                                      | Target plus load-balancer 5xx above 5% of requests in 5 minutes (only when there are at least 20 requests). |
-> | `ApiLatencyP95Alarm`                                                   | API p95 response time above 1 s in 3 of 5 minutes.                                                          |
-> | `ApiCpuAlarm`, `ApiMemoryAlarm`                                        | API service CPU or memory above 85% for 10 minutes.                                                         |
-> | `DatabaseCpuAlarm`, `DatabaseStorageAlarm`, `DatabaseConnectionsAlarm` | RDS CPU above 80% for 15 minutes, free storage below 2 GiB, more than 150 connections.                      |
-> | `RedisCpuAlarm`, `RedisMemoryAlarm`                                    | Redis engine CPU above 80% for 15 minutes, memory above 80%.                                                |
-> | `DependencyUnhealthyAlarm`                                             | The API logged `dependency unhealthy`.                                                                      |
-> | `RateLimitedAlarm`                                                     | More than 100 requests answered 429 in 5 minutes.                                                           |
-> | `AiFallbackRateAlarm`                                                  | More than 20% of AI calls fell back in 15 minutes (with at least 5 calls).                                  |
-> 
-> The API writes JSON log lines; metric filters (namespace `SmartHospital/<environment>`) read these events, so the field names are part of the API contract:
-> 
-> | `msg`                  | Fields                                                                                                                     | Metrics                                                                                 |
-> | ---------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-> | `request`              | `method`, `path` (without query string), `status`, `durationMs`, `requestId`                                               | `RateLimitedRequests` (status 429)                                                      |
-> | `dependency unhealthy` | `dependency`                                                                                                               | `DependencyUnhealthy`                                                                   |
-> | `ai.call`              | `skill`, `model`, `outcome` (`ok`, `fallback`, `blocked`, `denied`), `latencyMs`, `inputTokens`, `outputTokens`, `costUsd` | `AiCalls`, `AiFallbacks`, `AiInputTokens`, `AiOutputTokens`, `AiLatencyMs`, `AiCostUsd` |
-> 
-> The `<stackName>-operations` dashboard shows traffic, 5xx and 429 counts, API latency p50/p95/p99, API task CPU/memory and healthy targets, RDS, Redis, dependency failures, AI calls/fallbacks/tokens/latency/cost and alarm status. Saved Logs Insights queries under `<stackName>/` cover slow requests, server errors, AI calls by skill and outcome, rate-limited requests and dependency failures.
-> 
-> The `<stackName>-monthly` budget emails `alarmEmail` when actual spend passes 80% or forecast spend passes 100% of `monthlyBudgetUsd`. It covers the whole account, because AWS Budgets cannot filter by stack until cost allocation tags are activated.
-> 
-> The API service scales between `desiredCount` and `maxTaskCount` tasks to keep average CPU at 60% (scale-out cooldown 1 minute, scale-in 5 minutes). With `desiredCount` 0 no scaling target exists. The web service stays at `desiredCount`.
-> 
-> The WAF web ACL on the load balancer applies, in order: a per-IP rate limit (`wafRateLimitPer5Min` per 5 minutes; allowlisted CIDRs skip only this rule), the AWS managed common rule set and the known-bad-inputs rule set. The common set's 8 KB body-size rule only counts, because FHIR transaction bundles and Binary uploads are larger. If a legitimate request is blocked, check the web ACL's sampled requests before adding an exception.
-> 
-> Noncurrent S3 object versions and expired delete markers are removed after 30 days, so an overwritten or deleted Binary can be restored from a previous version for 30 days.
-> 
+The `AiApiKey` secret starts with a random placeholder and is injected into the API container as `MEDPLUM_AI_API_KEY`; the bootstrap task does not receive it. Store the provider key without leaving it in shell history, then restart the API tasks so they read the new value:
 
-## TODO
+```bash
+read -rs AI_KEY
+aws secretsmanager put-secret-value --secret-id <AiApiKeySecretArn> --secret-string "$AI_KEY"
+unset AI_KEY
+aws ecs update-service --cluster <ClusterName> --service <ApiServiceName> --force-new-deployment
+```
 
-- TBD: remaining sections
-- TBD: review with team
+Set `aiEnabled`, `aiBaseUrl` and `aiModel` in the CDK config and deploy to switch the provider; no code change is needed for providers with an OpenAI-compatible chat completions endpoint. Later deployments do not overwrite the stored key.
+
+## Continuous deployment
+
+`.github/workflows/deploy.yml` deploys the commit that passed CI after every push to `main`, and can be started manually with any commit, tag or branch contained in `main` (use an earlier commit to roll back the application). One deployment runs at a time. Each run executes `cdk deploy`, then `scripts/cloud/smoke-test.sh`, which requires healthy PostgreSQL and Redis from `/healthcheck?deep=1`, the demo project from `/config/public` and the SPA shell from the app URL; the job summary lists the commit and URLs.
+
+The deploy role is created by the stack, so the first deployment and bootstrap are manual. Then, in the GitHub repository settings:
+
+1. Create the environment `staging` (or `githubEnvironment`) with required reviewers and a deployment branch rule that allows only `main`.
+2. Add repository variables: `AWS_REGION`; `AWS_DEPLOY_ROLE_ARN` from the `GitHubDeployRoleArn` stack output; `CDK_CONFIG_JSON` with the full contents of `cdk.config.json` (`desiredCount` at least 1). These values are configuration, not secrets; no AWS access keys are stored in GitHub. Until `AWS_DEPLOY_ROLE_ARN` is set, the automatic deployment after CI is skipped rather than failed.
+
+The deploy role trusts only GitHub OIDC tokens for jobs of `githubRepository` in that environment, has a one-hour session limit and may only assume the CDK bootstrap roles (`cdk-*-<account>-<region>`) created by `cdk bootstrap`.
+
+Rollback: a failed ECS deployment rolls back automatically through the deployment circuit breaker. To return to an earlier release, run the workflow manually with that commit of `main`. Database migrations only move forward; rolling back application code after a schema change works only when the migration is backward compatible, so check the migration list before rolling back across one.
+
+To check a deployment by hand: `scripts/cloud/smoke-test.sh --app-url <AppUrl> --api-url <ApiUrl>`.
+
+## Data and teardown
+
+Database, Redis, bootstrap super-admin and demo-account passwords are generated by Secrets Manager and passed to ECS as task secrets. The configured admin email is the super-admin login; read its generated password from the `BootstrapAdminSecretArn` output through an approved AWS identity. Use the demo accounts, not the super-admin, for the business demo. RDS, its secret, the S3 bucket, logs, and Redis resources use retention safeguards. RDS automated backups are retained for seven days with deletion protection; Redis keeps one day of snapshots; S3 object versioning preserves prior Binary versions and delete markers. Restore RDS to a replacement instance from a point-in-time recovery or snapshot, attach it to the private data subnets/security group, verify the restored data, then update the CDK stack to use the replacement before shifting API tasks. Restore S3 object versions separately and check FHIR Binary references against the restored payloads. Test the recovery procedure in a non-production account before storing important data. Retained resources can continue to incur charges after the stack is removed; use an approved backup and cleanup procedure instead of relying on `cdk destroy` to remove them.
+
+The server's FHIR Binary endpoints use S3 on this stack and filesystem storage in local/Docker configuration. There is no end-user medical-document upload/download screen, no cross-region replication, and no live AWS deployment yet. The API signs direct S3 download URLs with its ECS task role, so links remain valid across API task restarts until their expiry. The small single-AZ resources and one NAT gateway keep staging costs lower; enable multi-AZ and higher capacity only after workload and recovery requirements are measured.
