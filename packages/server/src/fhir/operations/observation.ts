@@ -125,47 +125,6 @@ export async function observationRecordHandler(req: FhirRequest): Promise<FhirRe
   return [allOk, buildOutputParameters(recordOperation, { return: saved })];
 }
 
-// FIXME: handle error case properly
-// old implementation, keep for reference
-//           if (!encounter) {
-//             encounter = await txRepo.readResource<Encounter>('Encounter', encounterId);
-//             verifyProject(encounter.meta?.project, ctx.project.id);
-//             encounterCache.set(encounterId, encounter);
-//           }
-//           if (encounter.subject?.reference !== `Patient/${patientId}`) {
-//             throw new OperationOutcomeError(conflict('Observation Encounter must belong to the same Patient.'));
-//           }
-//         }
-//         validated.push(input);
-//       }
-// 
-//       const at = new Date().toISOString();
-//       const output: Observation[] = [];
-//       for (const input of validated) {
-//         const savedObservation: Observation = {
-//           ...input,
-//           status: input.status ?? 'final',
-//           performer: [{ reference: `Practitioner/${practitionerId}` }],
-//           issued: at,
-//           note: [
-//             {
-//               time: at,
-//               text: `Observation recorded by Practitioner/${practitionerId}.`,
-//               authorReference: { reference: `Practitioner/${practitionerId}` },
-//             },
-//           ],
-//         };
-//         delete savedObservation.id;
-//         savedObservation.meta = { project: ctx.project.id };
-//         output.push(await txRepo.createResource<Observation>(savedObservation));
-//       }
-//       return output;
-//     },
-//     { resourceTypes: ['Encounter', 'Observation', 'Patient', 'Practitioner'], source: 'observation.record' }
-//   );
-//   return [allOk, buildOutputParameters(recordOperation, { return: saved })];
-// }
-
 /** Amends or marks an Observation entered-in-error under a resource lock with reason and actor audit. */
 export async function observationUpdateHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
@@ -287,40 +246,6 @@ export async function observationUpdateHandler(req: FhirRequest): Promise<FhirRe
   return [allOk, buildOutputParameters(updateOperation, { return: observation })];
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-//           valueQuantity: replacement.valueQuantity,
-//           valueString: replacement.valueString,
-//           valueCodeableConcept: replacement.valueCodeableConcept,
-//           valueBoolean: replacement.valueBoolean,
-//           valueInteger: replacement.valueInteger,
-//           valueRange: replacement.valueRange,
-//           valueRatio: replacement.valueRatio,
-//           valueSampledData: replacement.valueSampledData,
-//           valueTime: replacement.valueTime,
-//           valueDateTime: replacement.valueDateTime,
-//           dataAbsentReason: replacement.dataAbsentReason,
-//           component: replacement.component,
-//           status: 'amended',
-//           issued: at,
-//           performer: [{ reference: `Practitioner/${practitionerId}` }],
-//           note: [
-//             ...(current.note ?? []),
-//             {
-//               time: at,
-//               text: `Observation amended: ${previous} → ${next}. Reason: ${reason}`,
-//               authorReference: { reference: `Practitioner/${practitionerId}` },
-//             },
-//           ],
-//         },
-//         current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
-//       );
-//     },
-//     { resourceTypes: ['Encounter', 'Observation', 'Patient', 'Practitioner'], source: 'observation.update' }
-//   );
-//   return [allOk, buildOutputParameters(updateOperation, { return: observation })];
-// }
-
 function getPractitionerId(profileReference?: string): string {
   const practitionerId = /^Practitioner\/([^/]+)$/.exec(profileReference ?? '')?.[1];
   if (!practitionerId)
@@ -330,4 +255,65 @@ function getPractitionerId(profileReference?: string): string {
   return practitionerId;
 }
 
-// TODO: implement remaining handlers
+async function authorizePatient(
+  repo: Pick<Repository, 'readResource'>,
+  ctx: ReturnType<typeof getAuthenticatedContext>,
+  patient: Patient,
+  practitionerId: string
+): Promise<void> {
+  const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);
+  verifyProject(practitioner.meta?.project, ctx.project.id);
+  if (practitioner.active === false)
+    throw new OperationOutcomeError(forbiddenOutcome('Inactive Practitioners cannot manage Observations.'));
+  if (
+    !ctx.membership.admin &&
+    !patient.generalPractitioner?.some((reference) => reference.reference === `Practitioner/${practitionerId}`)
+  ) {
+    throw new OperationOutcomeError(
+      forbiddenOutcome('Only the Practitioner assigned to this Patient may manage Observations.')
+    );
+  }
+}
+
+function getId(
+  reference: Reference | undefined,
+  resourceType: 'Patient' | 'Encounter' | 'Observation'
+): string | undefined {
+  return new RegExp(`^${resourceType}\\/([^/]+)$`).exec(reference?.reference ?? '')?.[1];
+}
+
+function verifyProject(resourceProject: string | undefined, projectId: string): void {
+  if (resourceProject !== projectId)
+    throw new OperationOutcomeError(forbiddenOutcome('Resource belongs to another project.'));
+}
+
+function hasValue(observation: Observation): boolean {
+  return Boolean(
+    observation.valueQuantity ||
+    observation.valueString ||
+    observation.valueCodeableConcept ||
+    observation.valueSampledData ||
+    observation.valueBoolean !== undefined ||
+    observation.valueInteger !== undefined ||
+    observation.valueRange ||
+    observation.valueRatio ||
+    observation.valueTime ||
+    observation.valueDateTime ||
+    observation.dataAbsentReason ||
+    observation.component?.length
+  );
+}
+
+function describeValue(observation: Observation): string {
+  if (observation.valueString) return observation.valueString;
+  if (observation.valueQuantity)
+    return `${observation.valueQuantity.value ?? ''} ${observation.valueQuantity.unit ?? ''}`.trim();
+  if (observation.component?.length)
+    return observation.component
+      .map(
+        (component) =>
+          `${component.code.text ?? component.code.coding?.[0]?.display ?? 'component'}: ${component.valueQuantity?.value ?? component.valueString ?? '—'}`
+      )
+      .join('; ');
+  return '—';
+}
