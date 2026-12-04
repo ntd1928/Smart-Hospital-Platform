@@ -271,39 +271,6 @@ function readRecurringSlotRules(schedule: Schedule): RecurringSlotSeries[] {
     });
 }
 
-// old implementation, keep for reference
-//       day: '2-digit',
-//     }).formatToParts(new Date(slot.start));
-//     const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-//     const localDate = `${values.year}-${values.month}-${values.day}`;
-//     return localDate >= startDate && localDate <= endDate;
-//   } catch {
-//     return false;
-//   }
-// }
-// 
-// function readRecurringSlotRules(schedule: Schedule): RecurringSlotSeries[] {
-//   if (!schedule.id) return [];
-//   return (schedule.extension ?? [])
-//     .filter((extension) => extension.url === RECURRING_SLOT_RULE_URL)
-//     .flatMap((extension) => {
-//       const children = extension.extension ?? [];
-//       const value = (url: string): string | undefined => children.find((child) => child.url === url)?.valueString;
-//       const weekdays = children
-//         .filter((child) => child.url === 'weekday')
-//         .map((child) => child.valueInteger)
-//         .filter((day): day is number => day !== undefined && Number.isInteger(day) && day >= 0 && day <= 6);
-//       const id = value('series-id');
-//       const startDate = children.find((child) => child.url === 'start-date')?.valueDate;
-//       const endDate = children.find((child) => child.url === 'end-date')?.valueDate;
-//       const startTime = children.find((child) => child.url === 'start-time')?.valueTime;
-//       const endTime = children.find((child) => child.url === 'end-time')?.valueTime;
-//       const timeZone = value('time-zone') ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
-//       if (!id || !startDate || !endDate || !startTime || !endTime || weekdays.length === 0) return [];
-//       return [{ id, schedule, freeSlotCount: 0, startDate, endDate, startTime, endTime, weekdays, timeZone }];
-//     });
-// }
-
 function toRecurringSlotRuleExtension(rule: RecurringSlotSeries): NonNullable<Schedule['extension']>[number] {
   return {
     url: RECURRING_SLOT_RULE_URL,
@@ -425,60 +392,6 @@ function Dashboard({ role }: { role: HospitalRole }) {
     </>
   );
 }
-
-// old implementation, keep for reference
-//             <strong>{count}</strong>
-//             <small>Đồng bộ từ FHIR API</small>
-//           </section>
-//         ))}
-//       </div>
-//       <section className="panel">
-//         <div className="panel-heading">
-//           <div>
-//             <h2>Lịch hẹn trong hệ thống</h2>
-//             <p className="muted">Lịch hẹn mẫu · Chưa hỗ trợ quy trình đặt lịch</p>
-//           </div>
-//           <span className="pill">FHIR Appointment</span>
-//         </div>
-//         {appointments.length ? (
-//           <div className="table-wrap">
-//             <table>
-//               <thead>
-//                 <tr>
-//                   <th>Thời gian</th>
-//                   <th>Nội dung</th>
-//                   <th>Trạng thái</th>
-//                 </tr>
-//               </thead>
-//               <tbody>
-//                 {appointments.map((a) => (
-//                   <tr key={a.id}>
-//                     <td>{a.start ? new Date(a.start).toLocaleString('vi-VN') : 'Chưa xác định'}</td>
-//                     <td>{a.description}</td>
-//                     <td>
-//                       <span className="pill">{a.status}</span>
-//                     </td>
-//                   </tr>
-//                 ))}
-//               </tbody>
-//             </table>
-//           </div>
-//         ) : (
-//           <p className="empty">Chưa có lịch hẹn trong phạm vi truy cập.</p>
-//         )}
-//       </section>
-//       <section className="info-banner">
-//         <span>✦</span>
-//         <div>
-//           <h3>Một hồ sơ, thông tin nhất quán</h3>
-//           <p>
-//             Dữ liệu Patient và Practitioner được tổ chức theo FHIR R4. Mọi truy cập đều được backend kiểm tra quyền.
-//           </p>
-//         </div>
-//       </section>
-//     </>
-//   );
-// }
 
 function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patient | Practitioner }) {
   const client = useMedplum();
@@ -2170,49 +2083,6 @@ function localDateTimeValue(date: Date): string {
   return localDate.toISOString().slice(0, 16);
 }
 
-// old implementation, keep for reference
-//                               <label>
-//                                 Kết quả
-//                                 <select name="appointmentOutcome" defaultValue="fulfilled">
-//                                   <option value="fulfilled">Đã hoàn tất</option>
-//                                   <option
-//                                     value="noshow"
-//                                     disabled={!!appointment.end && new Date(appointment.end) > new Date()}
-//                                   >
-//                                     Bệnh nhân không đến
-//                                   </option>
-//                                 </select>
-//                               </label>
-//                               <label>
-//                                 Lý do/ghi chú
-//                                 <textarea name="appointmentOutcomeReason" maxLength={500} rows={2} required />
-//                               </label>
-//                               <button className="button" disabled={busy}>
-//                                 Lưu kết quả
-//                               </button>
-//                             </form>
-//                           </details>
-//                         )}
-//                       </td>
-//                     </tr>
-//                   );
-//                 })}
-//               </tbody>
-//             </table>
-//           </div>
-//         ) : (
-//           <p className="empty">Chưa có lịch hẹn trong phạm vi truy cập.</p>
-//         )}
-//       </section>
-//     </>
-//   );
-// }
-// 
-// function localDateTimeValue(date: Date): string {
-//   const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-//   return localDate.toISOString().slice(0, 16);
-// }
-
 function PageTitle({
   eyebrow,
   title,
@@ -2236,7 +2106,6 @@ function PageTitle({
   );
 }
 
-// NOTE: temporary workaround
 function PeopleList({ type }: { type: 'Patient' | 'Practitioner' }) {
   const client = useMedplum();
   const [items, setItems] = useState<(Patient | Practitioner)[]>([]);
