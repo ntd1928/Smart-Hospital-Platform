@@ -168,52 +168,6 @@ function actorReference(practitionerId: string | undefined): Reference<Practitio
   return practitionerId ? { reference: `Practitioner/${practitionerId}` } : undefined;
 }
 
-// old implementation, keep for reference
-//   await repo.executeRawSql(
-//     'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-//     [`${projectId}:Encounter:write:${encounterId}`],
-//     { resourceTypes: ['Encounter'], operation: 'write', mode: DatabaseMode.WRITER, source: 'encounter.writeLock' }
-//   );
-// }
-// 
-// async function authorizeEncounterWrite(
-//   repo: Repository,
-//   ctx: AuthenticatedRequestContext,
-//   encounter: Encounter
-// ): Promise<string | undefined> {
-//   if (encounter.meta?.project !== ctx.project.id)
-//     throw new OperationOutcomeError(forbiddenOutcome('Encounter belongs to another project.'));
-//   const practitionerId = getPractitionerId(ctx);
-//   if (ctx.membership.admin) return practitionerId;
-//   if (!practitionerId)
-//     throw new OperationOutcomeError(forbiddenOutcome('Only authenticated Practitioner staff may update an Encounter.'));
-//   const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);
-//   if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false) {
-//     throw new OperationOutcomeError(
-//       forbiddenOutcome('Inactive or out-of-project Practitioners cannot update an Encounter.')
-//     );
-//   }
-//   const patientId = /^Patient\/([^/]+)$/.exec(encounter.subject?.reference ?? '')?.[1];
-//   if (!patientId) throw new OperationOutcomeError(badRequest('Encounter must reference one Patient.'));
-//   const patient = await repo.readResource<Patient>('Patient', patientId);
-//   const assigned = patient.generalPractitioner?.some(
-//     (reference) => reference.reference === `Practitioner/${practitionerId}`
-//   );
-//   const participant = encounter.participant?.some(
-//     (item) => item.individual?.reference === `Practitioner/${practitionerId}`
-//   );
-//   if (patient.meta?.project !== ctx.project.id || (!assigned && !participant)) {
-//     throw new OperationOutcomeError(
-//       forbiddenOutcome('Only the assigned or participating Practitioner may update this Encounter.')
-//     );
-//   }
-//   return practitionerId;
-// }
-// 
-// function actorReference(practitionerId: string | undefined): Reference<Practitioner> | undefined {
-//   return practitionerId ? { reference: `Practitioner/${practitionerId}` } : undefined;
-// }
-
 function auditNote(text: string, at: string, practitionerId: string | undefined): Annotation {
   return {
     time: at,
@@ -222,7 +176,6 @@ function auditNote(text: string, at: string, practitionerId: string | undefined)
   };
 }
 
-// TODO: refactor this later
 function requiredReference(reference: Reference | undefined, resourceType: string): string | undefined {
   return new RegExp(`^${resourceType}\\/([^/]+)$`).exec(reference?.reference ?? '')?.[1];
 }
@@ -305,54 +258,6 @@ export async function encounterRecordHandler(req: FhirRequest): Promise<FhirResp
   );
   return [allOk, buildOutputParameters(recordOperation, { return: encounter })];
 }
-
-// old implementation, keep for reference
-//         appointment: appointmentId ? [{ reference: `Appointment/${appointmentId}` }] : undefined,
-//         period: { start: start.toISOString() },
-//         reasonCode: [{ text: reason }],
-//         extension: note
-//           ? appendAuditNote(
-//               undefined,
-//               auditNote(`[${noteType}] ${note}`, new Date().toISOString(), getPractitionerId(ctx))
-//             )
-//           : undefined,
-//       };
-//       const practitionerId = await authorizeEncounterWrite(txRepo, ctx, candidate);
-//       if (appointmentId) {
-//         const appointment = await txRepo.readResource<Appointment>('Appointment', appointmentId);
-//         if (
-//           appointment.meta?.project !== ctx.project.id ||
-//           appointment.status !== 'fulfilled' ||
-//           !appointment.participant?.some((participant) => participant.actor?.reference === `Patient/${patientId}`)
-//         ) {
-//           throw new OperationOutcomeError(
-//             conflict('Encounter can only reference a completed Appointment for the selected Patient.')
-//           );
-//         }
-//         const linked = await txRepo.search<Encounter>(
-//           parseSearchRequest<Encounter>(
-//             `Encounter?appointment=Appointment/${encodeURIComponent(appointmentId)}&_count=100`
-//           )
-//         );
-//         if (
-//           (linked.entry ?? []).some(
-//             (entry) =>
-//               entry.resource?.meta?.project === ctx.project.id &&
-//               !['cancelled', 'entered-in-error'].includes(entry.resource.status ?? '')
-//           )
-//         ) {
-//           throw new OperationOutcomeError(conflict('Appointment already has an active Encounter.'));
-//         }
-//       }
-//       if (practitionerId && !ctx.membership.admin) {
-//         candidate.participant = [{ individual: { reference: `Practitioner/${practitionerId}` } }];
-//       }
-//       return txRepo.createResource<Encounter>(candidate);
-//     },
-//     { resourceTypes: ['Encounter', 'Patient', 'Practitioner', 'Appointment'], source: 'encounter.record' }
-//   );
-//   return [allOk, buildOutputParameters(recordOperation, { return: encounter })];
-// }
 
 /** Updates an open Encounter's start and reason while preserving an attributed audit trail. */
 export async function encounterUpdateDetailsHandler(req: FhirRequest): Promise<FhirResponse> {
