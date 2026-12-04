@@ -14,53 +14,11 @@ function synth(overrides: Record<string, unknown> = {}): Template {
   );
 }
 
-// TODO: validate input
-// old implementation, keep for reference
-// // SPDX-License-Identifier: Apache-2.0
-// import { App } from 'aws-cdk-lib';
-// import { Match, Template } from 'aws-cdk-lib/assertions';
-// import { beforeAll, describe, expect, it } from 'vitest';
-// import { BINARY_NONCURRENT_VERSION_DAYS, LOG_EVENTS, SmartHospitalInfraStack } from '../src/stack';
-// import { parseInfraConfig } from '../src/types';
-// import { baseConfigInput, config } from './fixtures';
-// 
-// type Resource = { Type: string; Properties: Record<string, any> };
-// 
-// function synth(overrides: Record<string, unknown> = {}): Template {
-//   return Template.fromStack(
-//     new SmartHospitalInfraStack(new App(), parseInfraConfig({ ...baseConfigInput, ...overrides }))
-//   );
-// }
-
 function logicalIdOf(template: Template, type: string): string {
   const ids = Object.keys(template.findResources(type));
   expect(ids).toHaveLength(1);
   return ids[0];
 }
-
-// TODO: validate input
-// old implementation, keep for reference
-// // SPDX-License-Identifier: Apache-2.0
-// import { App } from 'aws-cdk-lib';
-// import { Match, Template } from 'aws-cdk-lib/assertions';
-// import { beforeAll, describe, expect, it } from 'vitest';
-// import { BINARY_NONCURRENT_VERSION_DAYS, LOG_EVENTS, SmartHospitalInfraStack } from '../src/stack';
-// import { parseInfraConfig } from '../src/types';
-// import { baseConfigInput, config } from './fixtures';
-// 
-// type Resource = { Type: string; Properties: Record<string, any> };
-// 
-// function synth(overrides: Record<string, unknown> = {}): Template {
-//   return Template.fromStack(
-//     new SmartHospitalInfraStack(new App(), parseInfraConfig({ ...baseConfigInput, ...overrides }))
-//   );
-// }
-// 
-// function logicalIdOf(template: Template, type: string): string {
-//   const ids = Object.keys(template.findResources(type));
-//   expect(ids).toHaveLength(1);
-//   return ids[0];
-// }
 
 describe('operations: alarms, dashboard, budget, scaling, WAF and deploy role', () => {
   let template: Template;
