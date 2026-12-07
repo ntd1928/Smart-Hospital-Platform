@@ -1,6 +1,6 @@
-# Continuous Integration
+# CI/CD
 
-Giai đoạn hiện tại dùng CI, chưa dùng CD: chưa có staging, domain, cloud secrets, ngân sách hoặc quy trình rollback. Workflow không publish image, deploy hay thay cấu hình AWS/GitHub repository.
+[ci.yml](../../.github/workflows/ci.yml) kiểm tra mọi PR và push. [deploy.yml](../../.github/workflows/deploy.yml) deploy `main` lên staging sau khi CI của push vào `main` đạt, hoặc deploy một commit của `main` khi chạy tay (rollback). Workflow deploy chỉ hoạt động khi đã deploy tay lần đầu và cấu hình environment/variables theo [hướng dẫn AWS](../../infra/aws/README.md#continuous-deployment); chưa có run hosted nào của workflow này.
 
 ## Pipeline
 
@@ -18,18 +18,30 @@ Không chạy test:persistence trong CI nền tảng vì script restart dịch v
 
 ## Quyền và dữ liệu
 
-GITHUB_TOKEN chỉ có contents:read, checkout không giữ credential; không dùng pull_request_target và không yêu cầu secret. Actions khóa theo commit SHA; Dependabot đề xuất cập nhật hàng tuần, vẫn cần review. Cache chỉ npm cache, không cache database/phiên đăng nhập.
+GITHUB_TOKEN chỉ có contents:read (job deploy thêm `id-token: write` để lấy OIDC token), checkout không giữ credential; không dùng pull_request_target và không yêu cầu secret; cấu hình deploy là repository variables không chứa bí mật. Actions khóa theo commit SHA; Dependabot đề xuất cập nhật hàng tuần, vẫn cần review. Cache chỉ npm cache, không cache database/phiên đăng nhập.
 
 Không upload artifact tự động: browser trace/screenshot có thể chứa token phiên. Report chỉ lưu tạm trên runner, bị mất khi runner được thu hồi. Log CI chỉ dùng kết quả test với dữ liệu giả. Không dùng workflow này với tài khoản, API URL hoặc secret môi trường thật. Không xuất `.runtime`, `.env`, binary hay database ra artifact.
 
-Hủy run cũ cùng PR/branch khi có run mới; timeout giới hạn thời gian. Docker dừng ở bước always, runner bị hủy sẽ được GitHub thu hồi. Build artifact chưa publish vì chưa có đích triển khai.
+Hủy run cũ cùng PR/branch khi có run mới; timeout giới hạn thời gian. Docker dừng ở bước always, runner bị hủy sẽ được GitHub thu hồi. CI không publish artifact; image chỉ được build và đẩy lên ECR trong job deploy.
 
 ## Kiểm chứng và merge
 
-Trên local: làm theo README rồi chạy `npm run verify`. Có thể lint workflow bằng [actionlint](https://github.com/rhysd/actionlint). Chạy local xác nhận các lệnh, nhưng không chứng minh môi trường GitHub-hosted đã đạt.
+Trên local: làm theo README rồi chạy `npm run verify`. Lint workflow bằng [actionlint](https://github.com/rhysd/actionlint), ví dụ `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7`. Chạy local xác nhận các lệnh, nhưng không chứng minh môi trường GitHub-hosted đã đạt.
 
 Sau push, vào Actions kiểm tra cả ba check và nhật ký. Maintainer bật branch protection/ruleset yêu cầu PR, reviewer và Quality/Integration/Infra. Job Infra tắt telemetry CDK (`CDK_DISABLE_CLI_TELEMETRY`), không cần AWS credential vì chỉ synth. Chưa cấu hình những thiết lập remote này từ source; chưa có hosted run trước khi push. Nếu workflow không được chạy do Actions policy, maintainer phải cho phép các official actions đã pin.
 
-Khi có staging: bổ sung Docker image, registry, environment approval, cloud identity (ưu tiên OIDC), migration/backup, healthcheck và rollback trong thiết kế CD riêng.
+## Deploy staging
+
+| Bước          | Thực hiện                                                                                                                                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kích hoạt     | `workflow_run` khi CI hoàn tất thành công cho push vào `main` của chính repo (PR và fork không kích hoạt) và đã có variable `AWS_DEPLOY_ROLE_ARN` (chưa có thì job bị bỏ qua), hoặc Run workflow với `ref` |
+| Kiểm tra ref  | Commit phải nằm trong lịch sử `main` (`git merge-base --is-ancestor`)                                                                                                                                      |
+| Phê duyệt     | Job dùng environment `staging`; reviewer bắt buộc và chỉ cho branch `main` được cấu hình trên GitHub                                                                                                       |
+| Danh tính AWS | GitHub OIDC (`id-token: write`) assume role `GitHubDeployRoleArn`; role chỉ tin repo và environment này, chỉ assume được role bootstrap `cdk-*`; không lưu access key trong GitHub                         |
+| Deploy        | `cdk deploy` dựng image `server`/`seed`/`web` (CDK asset, ECR) và cập nhật stack; một deploy tại một thời điểm (`concurrency`)                                                                             |
+| Smoke test    | `scripts/cloud/smoke-test.sh`: `/healthcheck?deep=1` có PostgreSQL/Redis, `/config/public` có project demo, app trả về SPA; bỏ qua khi `desiredCount` là 0                                                 |
+| Báo cáo       | Job summary ghi trigger, ref, commit, URL app/API, dashboard                                                                                                                                               |
+
+Rollback: ECS circuit breaker tự rollback khi task mới không healthy; muốn quay về bản trước thì Run workflow với commit cũ của `main`. Migration chỉ chạy tiến; chỉ rollback qua migration tương thích ngược.
 
 Tham khảo chính thức: [workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax), [secure use](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions).

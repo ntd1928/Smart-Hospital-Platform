@@ -4,30 +4,43 @@
 // Adapted from Medplum's AWS CDK infrastructure patterns; see docs/architecture/UPSTREAM.md.
 
 import {
+  Aws,
   CfnOutput,
   Duration,
   RemovalPolicy,
   Stack,
   Tags,
+  aws_budgets as budgets,
   aws_certificatemanager as acm,
   aws_cloudwatch as cloudwatch,
+  aws_cloudwatch_actions as cloudwatchActions,
   aws_ec2 as ec2,
   aws_ecr_assets as ecrAssets,
   aws_ecs as ecs,
   aws_elasticache as elasticache,
   aws_elasticloadbalancingv2 as elbv2,
+  aws_iam as iam,
   aws_logs as logs,
   aws_rds as rds,
   aws_route53 as route53,
   aws_route53_targets as route53Targets,
   aws_s3 as s3,
   aws_secretsmanager as secretsmanager,
+  aws_sns as sns,
+  aws_sns_subscriptions as snsSubscriptions,
+  aws_wafv2 as wafv2,
 } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SmartHospitalInfraConfig } from './types';
-import { DEFAULT_DATABASE_MAX_CONNECTIONS } from './types';
+import {
+  DEFAULT_DATABASE_MAX_CONNECTIONS,
+  DEFAULT_GITHUB_ENVIRONMENT,
+  DEFAULT_MAX_TASK_COUNT,
+  DEFAULT_MONTHLY_BUDGET_USD,
+  DEFAULT_WAF_RATE_LIMIT_PER_5_MIN,
+} from './types';
 
 const sourceDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(sourceDir, '../../..');
@@ -36,6 +49,22 @@ export const RDS_CA_BUNDLE_PATH = '/app/docker/certs/rds-global-bundle.pem';
 /** First boot runs migrations and loads FHIR definitions; keep health checks from killing it early. */
 export const API_CONTAINER_START_PERIOD_SECONDS = 300;
 export const API_HEALTH_CHECK_GRACE_SECONDS = 600;
+/** Noncurrent Binary object versions are kept this long for recovery, then expire. */
+export const BINARY_NONCURRENT_VERSION_DAYS = 30;
+/** Target average CPU for API autoscaling. */
+export const API_SCALING_CPU_PERCENT = 60;
+
+/**
+ * Structured log events the API must emit (JSON lines, `msg` field) for the metric filters below.
+ * - `request`: method, path (no query string), status, durationMs, requestId
+ * - `dependency unhealthy`: dependency
+ * - `ai.call`: skill, model, outcome (ok | fallback | blocked | denied), latencyMs, inputTokens, outputTokens, costUsd
+ */
+export const LOG_EVENTS = {
+  request: 'request',
+  dependencyUnhealthy: 'dependency unhealthy',
+  aiCall: 'ai.call',
+} as const;
 
 export class SmartHospitalInfraStack extends Stack {
   constructor(scope: Construct, config: SmartHospitalInfraConfig) {
@@ -171,6 +200,14 @@ export class SmartHospitalInfraStack extends Stack {
           maxAge: Duration.hours(1).toSeconds(),
         },
       ],
+      lifecycleRules: [
+        {
+          id: 'ExpireNoncurrentVersions',
+          noncurrentVersionExpiration: Duration.days(BINARY_NONCURRENT_VERSION_DAYS),
+          expiredObjectDeleteMarker: true,
+          abortIncompleteMultipartUploadAfter: Duration.days(7),
+        },
+      ],
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
@@ -269,6 +306,14 @@ export class SmartHospitalInfraStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
+    // The generated value is only a placeholder; the deployer stores the provider key with put-secret-value.
+    // CloudFormation does not regenerate it on later deployments while these properties stay unchanged.
+    const aiApiKeySecret = new secretsmanager.Secret(this, 'AiApiKey', {
+      description: `AI provider API key for ${config.environment}; replace the placeholder with put-secret-value`,
+      generateSecretString: { passwordLength: 32, excludePunctuation: true },
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
     // Shared by the API service and the one-off bootstrap task so both reach the same database and cache.
     // Whichever starts first on an empty database creates the super-admin, so both must carry its generated credentials.
     const backendEnvironment: Record<string, string> = {
@@ -313,8 +358,11 @@ export class SmartHospitalInfraStack extends Stack {
       environment: {
         ...backendEnvironment,
         MEDPLUM_PORT: '8103',
+        MEDPLUM_AI_ENABLED: String(config.aiEnabled ?? false),
+        ...(config.aiBaseUrl ? { MEDPLUM_AI_BASE_URL: config.aiBaseUrl } : {}),
+        ...(config.aiModel ? { MEDPLUM_AI_MODEL: config.aiModel } : {}),
       },
-      secrets: backendSecrets,
+      secrets: { ...backendSecrets, MEDPLUM_AI_API_KEY: ecs.Secret.fromSecretsManager(aiApiKeySecret) },
       essential: true,
       healthCheck: {
         command: [
@@ -411,14 +459,364 @@ export class SmartHospitalInfraStack extends Stack {
       });
     }
 
-    new cloudwatch.Alarm(this, 'ApiTargetHealthAlarm', {
-      alarmDescription: 'Alarm when no API tasks are healthy behind the load balancer',
-      metric: apiTargetGroup.metrics.healthyHostCount({ period: Duration.minutes(1) }),
+    // Scale the API on CPU. With zero desired tasks (first deployment) there is nothing to scale yet.
+    if (config.desiredCount > 0) {
+      apiService
+        .autoScaleTaskCount({
+          minCapacity: config.desiredCount,
+          maxCapacity: config.maxTaskCount ?? DEFAULT_MAX_TASK_COUNT,
+        })
+        .scaleOnCpuUtilization('ApiCpuScaling', {
+          targetUtilizationPercent: API_SCALING_CPU_PERCENT,
+          scaleOutCooldown: Duration.minutes(1),
+          scaleInCooldown: Duration.minutes(5),
+        });
+    }
+
+    const webAcl = this.createWebAcl(config);
+    new wafv2.CfnWebACLAssociation(this, 'WebAclAssociation', {
+      resourceArn: loadBalancer.loadBalancerArn,
+      webAclArn: webAcl.attrArn,
+    });
+
+    // Alarms and budget notifications go to one email subscription; it must be confirmed once after deployment.
+    const alarmEmail = config.alarmEmail ?? config.adminEmail;
+    const alarmTopic = new sns.Topic(this, 'AlarmTopic', {
+      displayName: `Smart Hospital ${config.environment} alarms`,
+      enforceSSL: true,
+    });
+    alarmTopic.addSubscription(new snsSubscriptions.EmailSubscription(alarmEmail));
+    // enforceSSL adds a topic policy, which replaces the default one; allow this account's alarms to publish
+    alarmTopic.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: 'AllowCloudWatchAlarms',
+        principals: [new iam.ServicePrincipal('cloudwatch.amazonaws.com')],
+        actions: ['sns:Publish'],
+        resources: [alarmTopic.topicArn],
+        conditions: {
+          StringEquals: { 'aws:SourceAccount': config.account },
+          ArnLike: { 'aws:SourceArn': `arn:${Aws.PARTITION}:cloudwatch:${config.region}:${config.account}:alarm:*` },
+        },
+      })
+    );
+    const alarmAction = new cloudwatchActions.SnsAction(alarmTopic);
+    const alarms: cloudwatch.Alarm[] = [];
+    const addAlarm = (id: string, props: cloudwatch.AlarmProps): cloudwatch.Alarm => {
+      const alarm = new cloudwatch.Alarm(this, id, {
+        alarmName: `${config.stackName}-${id}`,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        ...props,
+      });
+      alarm.addAlarmAction(alarmAction);
+      alarm.addOkAction(alarmAction);
+      alarms.push(alarm);
+      return alarm;
+    };
+
+    const metricNamespace = `SmartHospital/${config.environment}`;
+    const logMetric = (
+      id: string,
+      filterPattern: logs.IFilterPattern,
+      metricName: string,
+      metricValue = '1',
+      unit = cloudwatch.Unit.COUNT
+    ): cloudwatch.Metric => {
+      new logs.MetricFilter(this, id, {
+        logGroup: apiLogGroup,
+        filterPattern,
+        metricNamespace,
+        metricName,
+        metricValue,
+        unit,
+      });
+      return new cloudwatch.Metric({
+        namespace: metricNamespace,
+        metricName,
+        statistic: 'Sum',
+        period: Duration.minutes(5),
+      });
+    };
+    const isEvent = (event: string): logs.JsonPattern => logs.FilterPattern.stringValue('$.msg', '=', event);
+    const aiCall = isEvent(LOG_EVENTS.aiCall);
+    const dependencyUnhealthy = logMetric(
+      'DependencyUnhealthyFilter',
+      isEvent(LOG_EVENTS.dependencyUnhealthy),
+      'DependencyUnhealthy'
+    );
+    const rateLimited = logMetric(
+      'RateLimitedFilter',
+      logs.FilterPattern.all(isEvent(LOG_EVENTS.request), logs.FilterPattern.numberValue('$.status', '=', 429)),
+      'RateLimitedRequests'
+    );
+    const aiCalls = logMetric('AiCallsFilter', aiCall, 'AiCalls');
+    const aiFallbacks = logMetric(
+      'AiFallbacksFilter',
+      logs.FilterPattern.all(aiCall, logs.FilterPattern.stringValue('$.outcome', '=', 'fallback')),
+      'AiFallbacks'
+    );
+    const aiInputTokens = logMetric('AiInputTokensFilter', aiCall, 'AiInputTokens', '$.inputTokens');
+    const aiOutputTokens = logMetric('AiOutputTokensFilter', aiCall, 'AiOutputTokens', '$.outputTokens');
+    const aiCostUsd = logMetric('AiCostFilter', aiCall, 'AiCostUsd', '$.costUsd', cloudwatch.Unit.NONE);
+    const aiLatency = logMetric(
+      'AiLatencyFilter',
+      aiCall,
+      'AiLatencyMs',
+      '$.latencyMs',
+      cloudwatch.Unit.MILLISECONDS
+    ).with({ statistic: 'p95' });
+
+    const fiveMinutes = Duration.minutes(5);
+    const requests = loadBalancer.metrics.requestCount({ period: fiveMinutes });
+    const target5xx = loadBalancer.metrics.httpCodeTarget(elbv2.HttpCodeTarget.TARGET_5XX_COUNT, {
+      period: fiveMinutes,
+    });
+    const elb5xx = loadBalancer.metrics.httpCodeElb(elbv2.HttpCodeElb.ELB_5XX_COUNT, { period: fiveMinutes });
+    const errorRate = new cloudwatch.MathExpression({
+      label: '5xx rate (%)',
+      // Ignore quiet periods so a single failed request among a handful does not page anyone
+      expression: 'IF(requests >= 20, 100 * (FILL(target5xx, 0) + FILL(elb5xx, 0)) / requests, 0)',
+      usingMetrics: { requests, target5xx, elb5xx },
+      period: fiveMinutes,
+    });
+    const latency = (statistic: string): cloudwatch.IMetric =>
+      apiTargetGroup.metrics.targetResponseTime({ statistic, period: Duration.minutes(1) });
+    const cacheMetric = (metricName: string): cloudwatch.Metric =>
+      new cloudwatch.Metric({
+        namespace: 'AWS/ElastiCache',
+        metricName,
+        dimensionsMap: { CacheClusterId: `${cache.ref}-001` },
+        statistic: 'Average',
+        period: fiveMinutes,
+      });
+
+    const apiHealthyHosts = apiTargetGroup.metrics.healthyHostCount({ period: Duration.minutes(1) });
+    addAlarm('ApiTargetHealthAlarm', {
+      alarmDescription: 'No API task is healthy behind the load balancer',
+      metric: apiHealthyHosts,
       threshold: 1,
       comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
       evaluationPeriods: 2,
       treatMissingData: cloudwatch.TreatMissingData.BREACHING,
+      // Zero tasks is expected before the bootstrap task has run
+      actionsEnabled: config.desiredCount > 0,
     });
+    addAlarm('Api5xxRateAlarm', {
+      alarmDescription: 'More than 5% of requests returned 5xx over 5 minutes',
+      metric: errorRate,
+      threshold: 5,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 1,
+    });
+    addAlarm('ApiLatencyP95Alarm', {
+      alarmDescription: 'API p95 response time above 1 s in 3 of the last 5 minutes',
+      metric: latency('p95'),
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 5,
+      datapointsToAlarm: 3,
+    });
+    addAlarm('ApiCpuAlarm', {
+      alarmDescription: 'API service CPU above 85% for 10 minutes',
+      metric: apiService.metricCpuUtilization({ period: fiveMinutes }),
+      threshold: 85,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 2,
+    });
+    addAlarm('ApiMemoryAlarm', {
+      alarmDescription: 'API service memory above 85% for 10 minutes',
+      metric: apiService.metricMemoryUtilization({ period: fiveMinutes }),
+      threshold: 85,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 2,
+    });
+    addAlarm('DatabaseCpuAlarm', {
+      alarmDescription: 'RDS CPU above 80% for 15 minutes',
+      metric: database.metricCPUUtilization({ period: fiveMinutes }),
+      threshold: 80,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 3,
+    });
+    addAlarm('DatabaseStorageAlarm', {
+      alarmDescription: 'RDS free storage below 2 GiB',
+      metric: database.metricFreeStorageSpace({ period: fiveMinutes }),
+      threshold: 2 * 1024 ** 3,
+      comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
+      evaluationPeriods: 1,
+    });
+    addAlarm('DatabaseConnectionsAlarm', {
+      alarmDescription: 'RDS connections above 150 (db.t4g.small allows about 225)',
+      metric: database.metricDatabaseConnections({ period: fiveMinutes }),
+      threshold: 150,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 2,
+    });
+    addAlarm('RedisCpuAlarm', {
+      alarmDescription: 'Redis engine CPU above 80% for 15 minutes',
+      metric: cacheMetric('EngineCPUUtilization'),
+      threshold: 80,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 3,
+    });
+    addAlarm('RedisMemoryAlarm', {
+      alarmDescription: 'Redis memory usage above 80%',
+      metric: cacheMetric('DatabaseMemoryUsagePercentage'),
+      threshold: 80,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 2,
+    });
+    addAlarm('DependencyUnhealthyAlarm', {
+      alarmDescription: 'The API reported PostgreSQL or Redis as unhealthy',
+      metric: dependencyUnhealthy,
+      threshold: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      evaluationPeriods: 1,
+    });
+    addAlarm('RateLimitedAlarm', {
+      alarmDescription: 'More than 100 requests were rate limited (429) in 5 minutes',
+      metric: rateLimited,
+      threshold: 100,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 1,
+    });
+    addAlarm('AiFallbackRateAlarm', {
+      alarmDescription: 'More than 20% of AI assistant calls fell back over 15 minutes',
+      metric: new cloudwatch.MathExpression({
+        label: 'AI fallback rate (%)',
+        expression: 'IF(calls >= 5, 100 * FILL(fallbacks, 0) / calls, 0)',
+        usingMetrics: { calls: aiCalls, fallbacks: aiFallbacks },
+        period: Duration.minutes(15),
+      }),
+      threshold: 20,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      evaluationPeriods: 1,
+    });
+
+    const dashboard = new cloudwatch.Dashboard(this, 'OperationsDashboard', {
+      dashboardName: `${config.stackName}-operations`,
+      defaultInterval: Duration.hours(3),
+    });
+    dashboard.addWidgets(
+      new cloudwatch.GraphWidget({
+        title: 'Traffic and errors (5 min)',
+        left: [requests],
+        right: [target5xx, elb5xx, rateLimited],
+        width: 12,
+      }),
+      new cloudwatch.GraphWidget({
+        title: 'API response time (s)',
+        left: [latency('p50'), latency('p95'), latency('p99')],
+        width: 12,
+      })
+    );
+    dashboard.addWidgets(
+      new cloudwatch.GraphWidget({
+        title: 'API tasks',
+        left: [apiService.metricCpuUtilization(), apiService.metricMemoryUtilization()],
+        right: [apiHealthyHosts],
+        width: 8,
+      }),
+      new cloudwatch.GraphWidget({
+        title: 'PostgreSQL',
+        left: [database.metricCPUUtilization()],
+        right: [database.metricDatabaseConnections()],
+        width: 8,
+      }),
+      new cloudwatch.GraphWidget({
+        title: 'Redis and dependencies',
+        left: [cacheMetric('EngineCPUUtilization'), cacheMetric('DatabaseMemoryUsagePercentage')],
+        right: [dependencyUnhealthy],
+        width: 8,
+      })
+    );
+    dashboard.addWidgets(
+      new cloudwatch.GraphWidget({ title: 'AI calls and fallbacks', left: [aiCalls, aiFallbacks], width: 6 }),
+      new cloudwatch.GraphWidget({ title: 'AI tokens', left: [aiInputTokens, aiOutputTokens], width: 6 }),
+      new cloudwatch.GraphWidget({ title: 'AI latency p95 (ms)', left: [aiLatency], width: 6 }),
+      new cloudwatch.GraphWidget({ title: 'AI estimated cost (USD)', left: [aiCostUsd], width: 6 })
+    );
+    dashboard.addWidgets(new cloudwatch.AlarmStatusWidget({ title: 'Alarms', alarms, width: 24 }));
+
+    const savedQuery = (id: string, name: string, queryString: logs.QueryString): void => {
+      new logs.QueryDefinition(this, id, {
+        queryDefinitionName: `${config.stackName}/${name}`,
+        queryString,
+        logGroups: [apiLogGroup],
+      });
+    };
+    savedQuery(
+      'SlowRequestsQuery',
+      'slow-requests',
+      new logs.QueryString({
+        fields: ['@timestamp', 'method', 'path', 'status', 'durationMs', 'requestId'],
+        filterStatements: [`msg = "${LOG_EVENTS.request}"`, 'durationMs > 1000'],
+        sort: 'durationMs desc',
+        limit: 50,
+      })
+    );
+    savedQuery(
+      'ServerErrorsQuery',
+      'server-errors',
+      new logs.QueryString({
+        fields: ['@timestamp', 'level', 'msg', 'method', 'path', 'status', 'requestId'],
+        filterStatements: ['level = "ERROR" or status >= 500'],
+        sort: '@timestamp desc',
+        limit: 100,
+      })
+    );
+    savedQuery(
+      'AiCallsQuery',
+      'ai-calls',
+      new logs.QueryString({
+        filterStatements: [`msg = "${LOG_EVENTS.aiCall}"`],
+        statsStatements: [
+          'count(*) as calls, avg(latencyMs) as avgLatencyMs, pct(latencyMs, 95) as p95LatencyMs, sum(inputTokens) as inputTokens, sum(outputTokens) as outputTokens, sum(costUsd) as costUsd by skill, outcome',
+        ],
+      })
+    );
+    savedQuery(
+      'RateLimitedQuery',
+      'rate-limited',
+      new logs.QueryString({
+        filterStatements: [`msg = "${LOG_EVENTS.request}"`, 'status = 429'],
+        statsStatements: ['count(*) as limited by bin(5m), path'],
+      })
+    );
+    savedQuery(
+      'DependencyUnhealthyQuery',
+      'dependency-unhealthy',
+      new logs.QueryString({
+        fields: ['@timestamp', 'dependency', '@message'],
+        filterStatements: [`msg = "${LOG_EVENTS.dependencyUnhealthy}"`],
+        sort: '@timestamp desc',
+        limit: 50,
+      })
+    );
+
+    // Account-wide cost budget: AWS Budgets cannot scope to one stack without activated cost allocation tags.
+    new budgets.CfnBudget(this, 'MonthlyBudget', {
+      budget: {
+        budgetName: `${config.stackName}-monthly`,
+        budgetType: 'COST',
+        timeUnit: 'MONTHLY',
+        budgetLimit: { amount: config.monthlyBudgetUsd ?? DEFAULT_MONTHLY_BUDGET_USD, unit: 'USD' },
+      },
+      notificationsWithSubscribers: [
+        { type: 'ACTUAL', threshold: 80 },
+        { type: 'FORECASTED', threshold: 100 },
+      ].map(({ type, threshold }) => ({
+        notification: {
+          notificationType: type,
+          comparisonOperator: 'GREATER_THAN',
+          threshold,
+          thresholdType: 'PERCENTAGE',
+        },
+        subscribers: [{ subscriptionType: 'EMAIL', address: alarmEmail }],
+      })),
+    });
+
+    const deployRole = config.githubRepository
+      ? this.createGitHubDeployRole(config, config.githubRepository)
+      : undefined;
 
     new CfnOutput(this, 'AppUrl', { value: appBaseUrl });
     new CfnOutput(this, 'ApiUrl', { value: apiBaseUrl });
@@ -439,5 +837,105 @@ export class SmartHospitalInfraStack extends Stack {
     });
     new CfnOutput(this, 'BootstrapSecurityGroupId', { value: bootstrapSecurityGroup.securityGroupId });
     new CfnOutput(this, 'BootstrapLogGroupName', { value: bootstrapLogGroup.logGroupName });
+    new CfnOutput(this, 'AiApiKeySecretArn', { value: aiApiKeySecret.secretArn });
+    new CfnOutput(this, 'AlarmTopicArn', { value: alarmTopic.topicArn });
+    new CfnOutput(this, 'DashboardName', { value: dashboard.dashboardName });
+    new CfnOutput(this, 'WebAclArn', { value: webAcl.attrArn });
+    if (deployRole) {
+      new CfnOutput(this, 'GitHubDeployRoleArn', { value: deployRole.roleArn });
+    }
+  }
+
+  /** Managed common and known-bad-input rules plus a per-IP rate limit that allowlisted CIDRs skip. */
+  private createWebAcl(config: SmartHospitalInfraConfig): wafv2.CfnWebACL {
+    const visibility = (metricName: string): wafv2.CfnWebACL.VisibilityConfigProperty => ({
+      cloudWatchMetricsEnabled: true,
+      sampledRequestsEnabled: true,
+      metricName,
+    });
+    const allowlist = config.wafAllowlistCidrs ?? [];
+    const allowlistSet =
+      allowlist.length > 0
+        ? new wafv2.CfnIPSet(this, 'WafAllowlist', {
+            scope: 'REGIONAL',
+            ipAddressVersion: 'IPV4',
+            addresses: allowlist,
+            description: 'Clients exempt from the rate-based rule (load testing)',
+          })
+        : undefined;
+    const managedRules = (
+      name: string,
+      priority: number,
+      ruleActionOverrides?: wafv2.CfnWebACL.RuleActionOverrideProperty[]
+    ): wafv2.CfnWebACL.RuleProperty => ({
+      name,
+      priority,
+      overrideAction: { none: {} },
+      statement: { managedRuleGroupStatement: { vendorName: 'AWS', name, ruleActionOverrides } },
+      visibilityConfig: visibility(name),
+    });
+
+    return new wafv2.CfnWebACL(this, 'WebAcl', {
+      scope: 'REGIONAL',
+      defaultAction: { allow: {} },
+      visibilityConfig: visibility(`${config.stackName}-web-acl`),
+      rules: [
+        {
+          name: 'RateLimitPerIp',
+          priority: 0,
+          action: { block: {} },
+          statement: {
+            rateBasedStatement: {
+              limit: config.wafRateLimitPer5Min ?? DEFAULT_WAF_RATE_LIMIT_PER_5_MIN,
+              aggregateKeyType: 'IP',
+              evaluationWindowSec: 300,
+              scopeDownStatement: allowlistSet
+                ? { notStatement: { statement: { ipSetReferenceStatement: { arn: allowlistSet.attrArn } } } }
+                : undefined,
+            },
+          },
+          visibilityConfig: visibility('RateLimitPerIp'),
+        },
+        // FHIR transaction bundles and Binary uploads exceed the 8 KB body limit; count instead of block.
+        managedRules('AWSManagedRulesCommonRuleSet', 1, [
+          { name: 'SizeRestrictions_BODY', actionToUse: { count: {} } },
+        ]),
+        managedRules('AWSManagedRulesKnownBadInputsRuleSet', 2),
+      ],
+    });
+  }
+
+  /**
+   * Role for the GitHub Actions deploy workflow. Only jobs of this repository running in the configured GitHub
+   * environment can assume it, and it can only assume the CDK bootstrap roles of this account and region.
+   */
+  private createGitHubDeployRole(config: SmartHospitalInfraConfig, repository: string): iam.Role {
+    const providerUrl = 'token.actions.githubusercontent.com';
+    const provider = config.githubOidcProviderArn
+      ? iam.OidcProviderNative.fromOidcProviderArn(this, 'GitHubOidcProvider', config.githubOidcProviderArn)
+      : new iam.OidcProviderNative(this, 'GitHubOidcProvider', {
+          url: `https://${providerUrl}`,
+          clientIds: ['sts.amazonaws.com'],
+          removalPolicy: RemovalPolicy.RETAIN,
+        });
+    const environment = config.githubEnvironment ?? DEFAULT_GITHUB_ENVIRONMENT;
+    const role = new iam.Role(this, 'GitHubDeployRole', {
+      description: `GitHub Actions deploys of ${repository} (environment ${environment})`,
+      maxSessionDuration: Duration.hours(1),
+      assumedBy: new iam.WebIdentityPrincipal(provider.oidcProviderArn, {
+        StringEquals: {
+          [`${providerUrl}:aud`]: 'sts.amazonaws.com',
+          [`${providerUrl}:sub`]: `repo:${repository}:environment:${environment}`,
+        },
+      }),
+    });
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'AssumeCdkBootstrapRoles',
+        actions: ['sts:AssumeRole', 'sts:TagSession'],
+        resources: [`arn:${Aws.PARTITION}:iam::${config.account}:role/cdk-*-${config.account}-${config.region}`],
+      })
+    );
+    return role;
   }
 }
