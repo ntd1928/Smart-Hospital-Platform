@@ -27,79 +27,12 @@ const observationCategoryLabels: Record<string, string> = {
   other: 'Khác',
 };
 
-// old implementation, keep for reference
-// import { normalizeErrorString } from '@medplum/core';
-// import type {
-//   AllergyIntolerance,
-//   Appointment,
-//   Condition,
-//   Encounter,
-//   MedicationAdministration,
-//   MedicationRequest,
-//   MedicationStatement,
-//   Observation,
-//   Parameters,
-//   Patient,
-//   Practitioner,
-//   Resource,
-// } from '@medplum/fhirtypes';
-// import { useMedplum } from '@medplum/react';
-// import { useEffect, useState } from 'react';
-// import type { FormEvent } from 'react';
-// import { useSearchParams } from 'react-router';
-// import { personName } from './access';
-// import type { HospitalRole } from './access';
-// import { getAuditNotes } from './audit-notes';
-// 
-// const observationCategoryLabels: Record<string, string> = {
-//   'vital-signs': 'Dấu hiệu sinh tồn',
-//   laboratory: 'Xét nghiệm',
-//   other: 'Khác',
-// };
-
 const encounterNoteTypeLabels: Record<string, string> = {
   progress: 'Diễn biến',
   assessment: 'Đánh giá',
   plan: 'Kế hoạch',
   procedure: 'Thủ thuật',
 };
-
-// old implementation, keep for reference
-// import { normalizeErrorString } from '@medplum/core';
-// import type {
-//   AllergyIntolerance,
-//   Appointment,
-//   Condition,
-//   Encounter,
-//   MedicationAdministration,
-//   MedicationRequest,
-//   MedicationStatement,
-//   Observation,
-//   Parameters,
-//   Patient,
-//   Practitioner,
-//   Resource,
-// } from '@medplum/fhirtypes';
-// import { useMedplum } from '@medplum/react';
-// import { useEffect, useState } from 'react';
-// import type { FormEvent } from 'react';
-// import { useSearchParams } from 'react-router';
-// import { personName } from './access';
-// import type { HospitalRole } from './access';
-// import { getAuditNotes } from './audit-notes';
-// 
-// const observationCategoryLabels: Record<string, string> = {
-//   'vital-signs': 'Dấu hiệu sinh tồn',
-//   laboratory: 'Xét nghiệm',
-//   other: 'Khác',
-// };
-// 
-// const encounterNoteTypeLabels: Record<string, string> = {
-//   progress: 'Diễn biến',
-//   assessment: 'Đánh giá',
-//   plan: 'Kế hoạch',
-//   procedure: 'Thủ thuật',
-// };
 
 const medicationAdministrationStatusLabels: Record<string, string> = {
   completed: 'Đã dùng',
@@ -111,7 +44,6 @@ const medicationAdministrationStatusLabels: Record<string, string> = {
   unknown: 'Không rõ',
 };
 
-// TODO: validate input
 function renderEncounterNote(text: string): React.ReactNode {
   const match = /^\[(progress|assessment|plan|procedure)\]\s*/.exec(text);
   return match ? (
@@ -123,65 +55,6 @@ function renderEncounterNote(text: string): React.ReactNode {
   );
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-// import { normalizeErrorString } from '@medplum/core';
-// import type {
-//   AllergyIntolerance,
-//   Appointment,
-//   Condition,
-//   Encounter,
-//   MedicationAdministration,
-//   MedicationRequest,
-//   MedicationStatement,
-//   Observation,
-//   Parameters,
-//   Patient,
-//   Practitioner,
-//   Resource,
-// } from '@medplum/fhirtypes';
-// import { useMedplum } from '@medplum/react';
-// import { useEffect, useState } from 'react';
-// import type { FormEvent } from 'react';
-// import { useSearchParams } from 'react-router';
-// import { personName } from './access';
-// import type { HospitalRole } from './access';
-// import { getAuditNotes } from './audit-notes';
-// 
-// const observationCategoryLabels: Record<string, string> = {
-//   'vital-signs': 'Dấu hiệu sinh tồn',
-//   laboratory: 'Xét nghiệm',
-//   other: 'Khác',
-// };
-// 
-// const encounterNoteTypeLabels: Record<string, string> = {
-//   progress: 'Diễn biến',
-//   assessment: 'Đánh giá',
-//   plan: 'Kế hoạch',
-//   procedure: 'Thủ thuật',
-// };
-// 
-// const medicationAdministrationStatusLabels: Record<string, string> = {
-//   completed: 'Đã dùng',
-//   'not-done': 'Không thực hiện',
-//   'entered-in-error': 'Nhập nhầm',
-//   'in-progress': 'Đang thực hiện',
-//   'on-hold': 'Tạm giữ',
-//   stopped: 'Đã dừng',
-//   unknown: 'Không rõ',
-// };
-// 
-// function renderEncounterNote(text: string): React.ReactNode {
-//   const match = /^\[(progress|assessment|plan|procedure)\]\s*/.exec(text);
-//   return match ? (
-//     <>
-//       <strong>{encounterNoteTypeLabels[match[1]]}:</strong> {text.slice(match[0].length)}
-//     </>
-//   ) : (
-//     text
-//   );
-// }
-
 function localDateTimeInput(value?: string): string {
   if (!value) return '';
   const date = new Date(value);
@@ -189,72 +62,6 @@ function localDateTimeInput(value?: string): string {
     ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
     : '';
 }
-
-// old implementation, keep for reference
-// import { normalizeErrorString } from '@medplum/core';
-// import type {
-//   AllergyIntolerance,
-//   Appointment,
-//   Condition,
-//   Encounter,
-//   MedicationAdministration,
-//   MedicationRequest,
-//   MedicationStatement,
-//   Observation,
-//   Parameters,
-//   Patient,
-//   Practitioner,
-//   Resource,
-// } from '@medplum/fhirtypes';
-// import { useMedplum } from '@medplum/react';
-// import { useEffect, useState } from 'react';
-// import type { FormEvent } from 'react';
-// import { useSearchParams } from 'react-router';
-// import { personName } from './access';
-// import type { HospitalRole } from './access';
-// import { getAuditNotes } from './audit-notes';
-// 
-// const observationCategoryLabels: Record<string, string> = {
-//   'vital-signs': 'Dấu hiệu sinh tồn',
-//   laboratory: 'Xét nghiệm',
-//   other: 'Khác',
-// };
-// 
-// const encounterNoteTypeLabels: Record<string, string> = {
-//   progress: 'Diễn biến',
-//   assessment: 'Đánh giá',
-//   plan: 'Kế hoạch',
-//   procedure: 'Thủ thuật',
-// };
-// 
-// const medicationAdministrationStatusLabels: Record<string, string> = {
-//   completed: 'Đã dùng',
-//   'not-done': 'Không thực hiện',
-//   'entered-in-error': 'Nhập nhầm',
-//   'in-progress': 'Đang thực hiện',
-//   'on-hold': 'Tạm giữ',
-//   stopped: 'Đã dừng',
-//   unknown: 'Không rõ',
-// };
-// 
-// function renderEncounterNote(text: string): React.ReactNode {
-//   const match = /^\[(progress|assessment|plan|procedure)\]\s*/.exec(text);
-//   return match ? (
-//     <>
-//       <strong>{encounterNoteTypeLabels[match[1]]}:</strong> {text.slice(match[0].length)}
-//     </>
-//   ) : (
-//     text
-//   );
-// }
-// 
-// function localDateTimeInput(value?: string): string {
-//   if (!value) return '';
-//   const date = new Date(value);
-//   return Number.isFinite(date.getTime())
-//     ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-//     : '';
-// }
 
 export function EhrPage({
   role,
