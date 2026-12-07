@@ -2,6 +2,8 @@
 
 Smart Hospital Platform là đồ án môn Phát triển ứng dụng điện toán đám mây. Repo tái sử dụng phần cần thiết của Medplum 5.2.7 (upstream commit dbaac8c2e), bổ sung Appointment/Schedule/Slot, EHR nền tảng và AWS CDK staging baseline. Repo nhóm không phải toàn bộ monorepo upstream; AWS stack chưa được deploy.
 
+Trạng thái đợt hoàn thiện, việc của người deploy và cách làm tiếp: [HANDOFF](../operations/HANDOFF.md).
+
 ## Kiến trúc hiện tại
 
 AWS CDK staging baseline nằm trong `infra/aws`: ECS/Fargate cho API và web, một ALB HTTPS, RDS PostgreSQL, Redis có TLS, bucket S3 riêng, Route 53 và CloudWatch. Upload FHIR Binary stream qua API vào S3; API cấp URL tải S3 có thời hạn. Task role giới hạn vào prefix `binary/*`, CORS giới hạn theo hostname app. Local/Docker giữ filesystem và signed `/storage` route. Database cloud được khởi tạo bằng `BootstrapTask` chạy một lần (image `seed`, `SEED_TARGET=staging`, mật khẩu demo sinh trong Secrets Manager) qua `scripts/cloud/run-bootstrap.sh`; lần deploy đầu dùng `desiredCount: 0`, bootstrap xong mới nâng lên 1. API/bootstrap xác thực TLS RDS bằng CA bundle công khai trong `docker/certs`, tắt gửi email và giới hạn pool PostgreSQL mỗi task. Vận hành gồm SNS + alarm (sức khỏe API, tỉ lệ 5xx, p95, CPU/memory ECS, RDS, Redis, dependency, 429, AI fallback), metric filter theo log JSON, dashboard, saved query Logs Insights, budget 150 USD (báo 80%/100%), autoscaling API theo CPU, WAF (managed rules + rate limit theo IP, allowlist cho máy load test), xóa phiên bản Binary cũ sau 30 ngày, secret `AiApiKey` và role GitHub OIDC cho CD. Đây mới là code hạ tầng; chưa deploy, chưa có giao diện tài liệu. Xem [hướng dẫn AWS](../../infra/aws/README.md).

@@ -111,6 +111,7 @@ Lệnh dừng container, giữ volume. API/web dừng bằng Ctrl+C. Không dùn
 
 ## Tài liệu
 
+- [Bàn giao: trạng thái và cách làm tiếp](docs/operations/HANDOFF.md), [runbook AWS](infra/aws/README.md).
 - [Kiến trúc](docs/architecture/ARCHITECTURE.md), [API](docs/architecture/API.md) và [kế hoạch tuần 5–14](docs/PLAN.md).
 - [Context kỹ thuật](docs/development/CONTEXT.md), [đóng góp](CONTRIBUTING.md) và [CI](docs/development/CI.md).
 - [Phân loại tài liệu](docs/development/DOCUMENTATION.md), [AI research](docs/research/AI-RESEARCH.md) và [demo](docs/reports/DEMO.md).

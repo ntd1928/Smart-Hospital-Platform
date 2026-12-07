@@ -6,18 +6,18 @@ Trạng thái dưới đây ghi theo code đã merge vào `main`, không theo b�
 
 ## Lộ trình
 
-| Tuần | Nội dung                                                                 | Output                                             | Trạng thái trên `main`                                                  |
-| ---- | ------------------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------------------------------------- |
-| 5    | Frontend, backend, PostgreSQL, Redis, Docker; đăng nhập; khảo sát AI     | Chạy local, dashboard, tài liệu kiến trúc và AI    | Xong                                                                    |
-| 6    | Authentication, Authorization; Patient/Practitioner FHIR; CRUD, tìm kiếm | Module tài khoản và bệnh nhân, API test            | Xong                                                                    |
-| 7    | Appointment FHIR: đặt, sửa, hủy, theo dõi; xử lý trùng lịch              | Module lịch khám, Docker image, test nghiệp vụ     | Đã có booking Patient, lịch lặp và kiểm tra trùng; còn ngoại lệ/ngày lễ |
-| 8    | EHR: Encounter, Condition, Observation; S3; cloud staging                | Module bệnh án, upload/download, bản staging       | EHR nền tảng và S3 Binary API đã có; giao diện tài liệu/staging chưa có |
-| 9    | Pipeline tài liệu, embedding, vector search, RAG, chatbot                | AI Assistant, kết quả đánh giá ban đầu             | Mới có tài liệu khảo sát                                                |
-| 10   | AI đọc hồ sơ qua FHIR theo quyền; tích hợp toàn hệ thống; E2E            | Bản tích hợp đầy đủ, kết quả E2E                   | EHR tích hợp nền tảng; AI và E2E chưa có                                |
-| 11   | AWS EC2/ECS, RDS, S3, Redis; Terraform hoặc CDK; HTTPS, secrets; backup  | Hệ thống trên AWS, cấu hình IaC, tài liệu hạ tầng  | CDK staging và S3 Binary đã có; chưa deploy hoặc thử restore            |
-| 12   | CI/CD GitHub Actions; CloudWatch; load, API, security test               | Pipeline CD, dashboard giám sát, báo cáo hiệu năng | Có CI và CloudWatch IaC cơ bản; CD/dashboard/test tải còn thiếu         |
-| 13   | Sửa lỗi, kiểm thử hồi quy, tối ưu, hoàn thiện tài liệu                   | Bản ổn định, tài liệu kỹ thuật                     | Chưa bắt đầu                                                            |
-| 14   | Nghiệm thu, báo cáo, slide, video demo, dữ liệu mẫu                      | Bản cuối trên cloud, hồ sơ bàn giao                | Chưa bắt đầu                                                            |
+| Tuần | Nội dung                                                                 | Output                                             | Trạng thái trên `main`                                                                                                                                                |
+| ---- | ------------------------------------------------------------------------ | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5    | Frontend, backend, PostgreSQL, Redis, Docker; đăng nhập; khảo sát AI     | Chạy local, dashboard, tài liệu kiến trúc và AI    | Xong                                                                                                                                                                  |
+| 6    | Authentication, Authorization; Patient/Practitioner FHIR; CRUD, tìm kiếm | Module tài khoản và bệnh nhân, API test            | Xong                                                                                                                                                                  |
+| 7    | Appointment FHIR: đặt, sửa, hủy, theo dõi; xử lý trùng lịch              | Module lịch khám, Docker image, test nghiệp vụ     | Đã có booking Patient, lịch lặp và kiểm tra trùng; còn ngoại lệ/ngày lễ                                                                                               |
+| 8    | EHR: Encounter, Condition, Observation; S3; cloud staging                | Module bệnh án, upload/download, bản staging       | EHR nền tảng và S3 Binary API đã có; giao diện tài liệu/staging chưa có                                                                                               |
+| 9    | Pipeline tài liệu, embedding, vector search, RAG, chatbot                | AI Assistant, kết quả đánh giá ban đầu             | Mới có tài liệu khảo sát                                                                                                                                              |
+| 10   | AI đọc hồ sơ qua FHIR theo quyền; tích hợp toàn hệ thống; E2E            | Bản tích hợp đầy đủ, kết quả E2E                   | EHR tích hợp nền tảng; AI và E2E chưa có                                                                                                                              |
+| 11   | AWS EC2/ECS, RDS, S3, Redis; Terraform hoặc CDK; HTTPS, secrets; backup  | Hệ thống trên AWS, cấu hình IaC, tài liệu hạ tầng  | CDK staging, S3 Binary, BootstrapTask khởi tạo database và runbook deploy lần đầu đã có; chưa deploy hoặc thử restore                                                 |
+| 12   | CI/CD GitHub Actions; CloudWatch; load, API, security test               | Pipeline CD, dashboard giám sát, báo cáo hiệu năng | CI (Quality/Integration/Infra) xanh; workflow CD qua OIDC, alarm, dashboard, budget, WAF, autoscaling đã khai báo, chưa có run trên AWS; load/security test còn thiếu |
+| 13   | Sửa lỗi, kiểm thử hồi quy, tối ưu, hoàn thiện tài liệu                   | Bản ổn định, tài liệu kỹ thuật                     | Chưa bắt đầu                                                                                                                                                          |
+| 14   | Nghiệm thu, báo cáo, slide, video demo, dữ liệu mẫu                      | Bản cuối trên cloud, hồ sơ bàn giao                | Chưa bắt đầu                                                                                                                                                          |
 
 ## Chi tiết đã có (tuần 5–11)
 
@@ -29,7 +29,7 @@ Trạng thái dưới đây ghi theo code đã merge vào `main`, không theo b�
 - AWS CDK khai báo ECS/Fargate, RDS, Redis, S3, HTTPS/DNS, Secrets Manager, backup cơ bản và CloudWatch; S3 Binary storage nối vào API task role.
 - Docker Compose chạy local; CI có quality và integration workflow. AWS stack chưa deploy; lần làm việc này không chạy test.
 
-Phần còn thiếu: xử lý ngoại lệ/ngày lễ cho lịch lặp, giao diện quản lý tài liệu, AI runtime, cloud deployment, restore drill và CD/monitoring vận hành.
+Phần còn thiếu: xử lý ngoại lệ/ngày lễ cho lịch lặp, giao diện quản lý tài liệu, AI runtime, cloud deployment, restore drill, hardening trong app (rate limit, request log, healthcheck sâu) và load/security test. Trạng thái đợt hoàn thiện và việc tiếp theo: [HANDOFF](operations/HANDOFF.md).
 
 ## Tuần 8: trạng thái và phần còn lại
 

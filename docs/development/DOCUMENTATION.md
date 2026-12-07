@@ -1,14 +1,14 @@
 # Tài liệu public và nội bộ
 
-| Nơi lưu                                                 | Nội dung                                                                         | Đưa vào Git source?                              |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------ |
-| README, CONTRIBUTING, AGENTS                            | Onboarding, quy tắc và context cho người/agent                                   | Có                                               |
-| docs/architecture, docs/development                     | Kiến trúc, API, quyết định kỹ thuật, cách chạy và CI                             | Có                                               |
-| docs/research, docs/reports/DEMO.md                     | Nghiên cứu không nhạy cảm, kịch bản demo có thể tái hiện                         | Có                                               |
-| GitHub Issues/Projects/PRs                              | Task, owner, tiêu chí nghiệm thu, review, bằng chứng test đã lọc                 | Có; nếu repo public thì nội dung này cũng public |
-| Không gian chung riêng tư của nhóm                      | Biên bản, phân công có thông tin cá nhân, nháp báo cáo, lịch học, trao đổi riêng | Không nằm trong repo source public               |
-| .local/                                                 | Snapshot plan, tracking, handoff và QA đã rà soát                                | Không ở main; chỉ bản được duyệt ở nhánh docs    |
-| .env, .runtime, binary, test-results, playwright-report | Secret, dữ liệu máy local, phiên browser và artifact                             | Không                                            |
+| Nơi lưu                                                 | Nội dung                                                                               | Đưa vào Git source?                              |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| README, CONTRIBUTING, AGENTS                            | Onboarding, quy tắc và context cho người/agent                                         | Có                                               |
+| docs/architecture, docs/development, docs/operations    | Kiến trúc, API, quyết định kỹ thuật, cách chạy, CI và bàn giao vận hành không nhạy cảm | Có                                               |
+| docs/research, docs/reports/DEMO.md                     | Nghiên cứu không nhạy cảm, kịch bản demo có thể tái hiện                               | Có                                               |
+| GitHub Issues/Projects/PRs                              | Task, owner, tiêu chí nghiệm thu, review, bằng chứng test đã lọc                       | Có; nếu repo public thì nội dung này cũng public |
+| Không gian chung riêng tư của nhóm                      | Biên bản, phân công có thông tin cá nhân, nháp báo cáo, lịch học, trao đổi riêng       | Không nằm trong repo source public               |
+| .local/                                                 | Snapshot plan, tracking, handoff và QA đã rà soát                                      | Không ở main; chỉ bản được duyệt ở nhánh docs    |
+| .env, .runtime, binary, test-results, playwright-report | Secret, dữ liệu máy local, phiên browser và artifact                                   | Không                                            |
 
 ## Chuyển giao tài liệu nội bộ
 
