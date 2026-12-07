@@ -14,6 +14,7 @@ import {
   SmartHospitalInfraStack,
 } from '../src/stack';
 import { parseInfraConfig } from '../src/types';
+import { config } from './fixtures';
 
 /** SHA-256 of https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem when it was committed. */
 const RDS_CA_BUNDLE_SHA256 = '90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b';
@@ -27,21 +28,6 @@ function containerEnvironment(template: Template, containerName: string): Record
   if (!container) throw new Error(`Container ${containerName} not found`);
   return Object.fromEntries((container.Environment ?? []).map((item) => [item.Name, String(item.Value)]));
 }
-
-const config = parseInfraConfig({
-  account: '000000000000',
-  region: 'us-west-2',
-  availabilityZones: ['us-west-2a', 'us-west-2b'],
-  stackName: 'SmartHospitalTest',
-  environment: 'test',
-  adminEmail: 'admin@example.com',
-  hostedZoneId: 'Z00000000000000000000',
-  hostedZoneName: 'example.com',
-  appSubdomain: 'app',
-  apiSubdomain: 'api',
-  certificateArn: 'arn:aws:acm:us-west-2:000000000000:certificate/00000000-0000-0000-0000-000000000000',
-  desiredCount: 1,
-});
 
 describe('SmartHospitalInfraStack', () => {
   it('creates private encrypted persistence with backups and retention', () => {

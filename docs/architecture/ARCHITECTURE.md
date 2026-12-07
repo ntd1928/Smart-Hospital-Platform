@@ -80,11 +80,11 @@ flowchart TD
   AI --> VEC[(Vector index)]
   AI --> LLM[LLM API + embedding]
   AI -->|đọc hồ sơ bằng token của người dùng| API
-  GH[GitHub Actions CI/CD] --> REG[Container registry]
+  GH[GitHub Actions CI/CD qua OIDC] --> REG[ECR: CDK image assets]
   REG --> WEB
   REG --> API
   API --> CW[CloudWatch logs / metrics]
-  IAC[Terraform hoặc AWS CDK] -.dựng.-> LB
+  IAC[AWS CDK] -.dựng.-> LB
 ```
 
 | Tuần | Bổ sung           | Thiết kế dự kiến                                                                                                                                     |
@@ -95,16 +95,18 @@ flowchart TD
 | 10   | AI theo quyền     | AI đọc hồ sơ qua FHIR API bằng quyền phiên người dùng, không dùng token quản trị, không đưa cả database vào prompt                                   |
 | 11   | AWS               | CDK staging baseline đã khai báo ECS/Fargate, RDS, Redis, S3, private subnets, HTTPS, secrets và CloudWatch; chưa deploy                             |
 | 11   | Backup            | RDS automated backup, Redis snapshot và S3 versioning đã cấu hình; restore drill chưa chạy                                                           |
-| 12   | CI/CD và giám sát | CI hiện có + build/push image, deploy tự động; CloudWatch logs, metrics, alarm                                                                       |
+| 12   | CI/CD và giám sát | CI + workflow deploy qua OIDC, smoke test, rollback; SNS alarm, dashboard, budget, WAF, autoscaling đã khai báo trong CDK; chưa có run hosted        |
 
-Các lựa chọn còn mở: ECS hay EC2, Terraform hay CDK, model LLM/embedding, nơi lưu vector index. Ghi quyết định vào mục dưới khi chốt.
+Đã chốt ECS/Fargate và AWS CDK. Các lựa chọn còn mở: model LLM/embedding, nơi lưu vector index. Ghi quyết định vào mục dưới khi chốt.
 
 ## Quyết định
 
 1. Tách backend cần thiết và dùng SDK/component npm để hạn chế phần phải bảo trì.
 2. Giữ FHIR API và auth upstream, không thêm bảng User hoặc CRUD REST song song.
-3. Docker Compose chạy toàn bộ stack demo local. AWS CDK mô tả một staging baseline nhưng chưa có deploy hosted hay CI/CD.
+3. Docker Compose chạy toàn bộ stack demo local. AWS CDK mô tả staging; CD deploy `main` qua GitHub OIDC (role chỉ assume được role bootstrap của CDK), chưa có stack hosted.
 4. Project demo bật validate-terminology để từ chối code FHIR không hợp lệ.
 5. Tất cả dữ liệu demo giả lập, chỉ dùng localhost.
 6. Đặt lịch dựa trên FHIR Schedule/Slot; luật trùng lịch và hủy lịch nằm ở repository để không bị bỏ qua khi gọi API trực tiếp.
 7. Chống đặt trùng song song bằng advisory lock theo Practitioner trong transaction, không dùng khóa toàn bảng.
+8. Giám sát dựa trên log JSON có cấu trúc (`request`, `dependency unhealthy`, `ai.call`) và metric filter CloudWatch, không thêm agent hay dịch vụ metric riêng; tên trường log là hợp đồng giữa API và hạ tầng, ghi trong [hướng dẫn AWS](../../infra/aws/README.md#operations).
+9. Database cloud được khởi tạo bằng ECS task chạy một lần trước khi bật service; credential super-admin và tài khoản demo sinh trong Secrets Manager, không có mật khẩu mặc định trên staging.

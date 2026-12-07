@@ -12,5 +12,13 @@
   "certificateArn": "arn:aws:acm:us-west-2:000000000000:certificate/00000000-0000-0000-0000-000000000000",
   "desiredCount": 0,
   "supportEmail": "Smart Hospital <no-reply@example.com>",
-  "databaseMaxConnections": 20
+  "databaseMaxConnections": 20,
+  "alarmEmail": "replace-with-ops@example.com",
+  "monthlyBudgetUsd": 150,
+  "maxTaskCount": 3,
+  "wafAllowlistCidrs": [],
+  "wafRateLimitPer5Min": 3000,
+  "githubRepository": "example-org/smart-hospital-platform",
+  "githubEnvironment": "staging",
+  "aiEnabled": false
 }

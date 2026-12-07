@@ -1,0 +1,138 @@
+name: Deploy staging
+
+# Deploys main to the staging stack after CI passes on a push, or deploys a chosen commit of main on demand
+# (use an earlier commit to roll back). Requires the GitHub environment "staging" with required reviewers and
+# the repository variables AWS_REGION, AWS_DEPLOY_ROLE_ARN and CDK_CONFIG_JSON; see infra/aws/README.md.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit SHA, tag or branch to deploy; it must be contained in main
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy
+    # Only CI runs for pushes to this repository's main; pull requests from forks never trigger a deployment
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: staging
+      url: ${{ steps.stack.outputs.app_url }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CDK_DISABLE_CLI_TELEMETRY: 'true'
+      DEPLOY_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.DEPLOY_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a commit contained in main
+        shell: bash
+        run: |
+          sha="$(git rev-parse --verify "HEAD^{commit}")"
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$DEPLOY_REF ($sha) is not contained in main"
+            exit 1
+          fi
+          echo "DEPLOY_SHA=$sha" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: infra/aws/package-lock.json
+      - run: npm install --global npm@11.21.1
+      - run: npm ci --prefix infra/aws
+
+      - name: Write CDK configuration
+        shell: bash
+        env:
+          CDK_CONFIG_JSON: ${{ vars.CDK_CONFIG_JSON }}
+        run: |
+          if [ -z "$CDK_CONFIG_JSON" ]; then
+            echo "::error::Repository variable CDK_CONFIG_JSON is not set"
+            exit 1
+          fi
+          printf '%s' "$CDK_CONFIG_JSON" > infra/aws/cdk.config.json
+          node -e "const c = JSON.parse(require('fs').readFileSync('infra/aws/cdk.config.json', 'utf8')); console.log('Stack ' + c.stackName + ' in ' + c.region + ', desiredCount ' + c.desiredCount)"
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: smart-hospital-deploy-${{ github.run_id }}
+
+      - name: CDK deploy
+        run: npm run deploy --prefix infra/aws -- -c config=cdk.config.json --require-approval never --outputs-file cdk-outputs.json
+
+      - name: Read stack outputs
+        id: stack
+        shell: bash
+        run: |
+          node <<'EOF' >> "$GITHUB_OUTPUT"
+          const fs = require('fs');
+          const config = JSON.parse(fs.readFileSync('infra/aws/cdk.config.json', 'utf8'));
+          const outputs = JSON.parse(fs.readFileSync('infra/aws/cdk-outputs.json', 'utf8'))[config.stackName];
+          console.log(`app_url=${outputs.AppUrl}`);
+          console.log(`api_url=${outputs.ApiUrl}`);
+          console.log(`dashboard=${outputs.DashboardName}`);
+          console.log(`desired_count=${config.desiredCount}`);
+          EOF
+
+      - name: Smoke test
+        if: steps.stack.outputs.desired_count != '0'
+        env:
+          APP_URL: ${{ steps.stack.outputs.app_url }}
+          API_URL: ${{ steps.stack.outputs.api_url }}
+        run: scripts/cloud/smoke-test.sh --app-url "$APP_URL" --api-url "$API_URL"
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        env:
+          APP_URL: ${{ steps.stack.outputs.app_url }}
+          API_URL: ${{ steps.stack.outputs.api_url }}
+          DASHBOARD: ${{ steps.stack.outputs.dashboard }}
+          DESIRED_COUNT: ${{ steps.stack.outputs.desired_count }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## Staging deployment: $JOB_STATUS"
+            echo
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Trigger | $GITHUB_EVENT_NAME |"
+            echo "| Ref | \`$DEPLOY_REF\` |"
+            echo "| Commit | \`${DEPLOY_SHA:-unresolved}\` |"
+            echo "| App | ${APP_URL:-n/a} |"
+            echo "| API | ${API_URL:-n/a} |"
+            echo "| Dashboard | ${DASHBOARD:-n/a} |"
+            echo "| Desired tasks | ${DESIRED_COUNT:-n/a} |"
+            if [ "$DESIRED_COUNT" = "0" ]; then
+              echo
+              echo "Smoke test skipped: desiredCount is 0. Run scripts/cloud/run-bootstrap.sh, then raise desiredCount."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
