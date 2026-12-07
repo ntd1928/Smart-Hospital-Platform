@@ -97,60 +97,6 @@ export async function getRepoForLogin(
   });
 }
 
-// old implementation, keep for reference
-//  *   (which is only as fresh as the last token issuance/refresh).
-//  * @returns A repository configured for the login details.
-//  */
-// export async function getRepoForLogin(
-//   authState: AuthState,
-//   extendedMode?: boolean,
-//   remoteAddress?: string
-// ): Promise<Repository> {
-//   const { login, membership: realMembership, onBehalfOfMembership, project: realProject } = authState;
-//   const membership = onBehalfOfMembership ?? realMembership;
-//   const accessPolicy = await getAccessPolicyForLogin(authState);
-// 
-//   let profile: WithId<ProfileResource | Bot | ClientApplication> | undefined = authState.profile;
-//   if (!profile) {
-//     try {
-//       // project system repo since not all ProfileResource types are global
-//       const realProjectSystemRepo = await getProjectSystemRepo(realProject);
-//       profile = await realProjectSystemRepo.readReference<ProfileResource | Bot | ClientApplication>(
-//         realMembership.profile
-//       );
-//     } catch (err: unknown) {
-//       if (!(err instanceof OperationOutcomeError && isNotFound(err.outcome))) {
-//         throw err;
-//       }
-//     }
-//   }
-// 
-//   let project = realProject;
-//   let globalSystemRepo: SystemRepository | undefined;
-//   if (membership.project.reference !== realMembership.project.reference) {
-//     globalSystemRepo = getGlobalSystemRepo();
-//     project = await globalSystemRepo.readReference<Project>(membership.project);
-//   }
-// 
-//   const allowedProjects = await getAllowedProjects(project, globalSystemRepo);
-// 
-//   return new Repository({
-//     routing: { kind: 'project-shard', shardId: PLACEHOLDER_SHARD_ID },
-//     projects: allowedProjects,
-//     author: profile ? createReference(profile) : realMembership.profile,
-//     remoteAddress: remoteAddress ?? login.remoteAddress,
-//     superAdmin: project.superAdmin,
-//     projectAdmin: membership.admin,
-//     accessPolicy,
-//     strictMode: project.strictMode,
-//     extendedMode,
-//     checkReferencesOnWrite: project.checkReferencesOnWrite,
-//     validateTerminology: project.features?.includes('validate-terminology'),
-//     onBehalfOf: authState.onBehalfOf ? createReference(authState.onBehalfOf) : undefined,
-//     client: login.client,
-//   });
-// }
-
 /**
  * Resolves a project and the projects it links to, which its members may read from.
  * @param project - The project whose links to resolve.
@@ -247,65 +193,6 @@ function restrictClinicalWrites(accessPolicy: PopulatedAccessPolicy): PopulatedA
   return { ...accessPolicy, resource: resourcePolicies };
 }
 
-// TODO: refactor this later
-// old implementation, keep for reference
-//  * @returns The finalized access policy.
-//  */
-// export async function getAccessPolicyForLogin(authState: AuthState): Promise<AccessPolicy | undefined> {
-//   const { project, login } = authState;
-//   // Heal any drift between the admin flag and the default access policy before building.
-//   // If a member's admin flag was toggled without updating their (still-default) access policy,
-//   // this substitutes the correct role default so an upgraded admin isn't left half-restricted.
-//   const membership = reconcileDefaultAccessPolicy(project, authState.onBehalfOfMembership ?? authState.membership);
-// 
-//   let accessPolicy = await buildAccessPolicy(membership);
-// 
-//   const profileReference = getReferenceString(membership.profile);
-//   if (!membership.admin && profileReference?.startsWith('Practitioner/')) {
-//     accessPolicy = restrictPractitionerPatientAccess(accessPolicy, profileReference);
-//   } else if (!membership.admin && profileReference?.startsWith('Patient/')) {
-//     accessPolicy = restrictPatientSelfServiceAccess(accessPolicy, profileReference);
-//   }
-// 
-//   if (login.scope) {
-//     // If the login specifies SMART scopes,
-//     // then set the access policy to use those scopes
-//     accessPolicy = applySmartScopes(accessPolicy, authState);
-//   }
-// 
-//   // Apply project admin access policies
-//   // This includes ensuring no admin rights for non-admins
-//   // and restricted access for admins
-//   accessPolicy = applyProjectAdminAccessPolicy(project, membership, accessPolicy);
-//   accessPolicy = restrictClinicalWrites(accessPolicy);
-// 
-//   return accessPolicy;
-// }
-// 
-// /** Keeps clinical record writes behind server-side operations for every project user. */
-// function restrictClinicalWrites(accessPolicy: PopulatedAccessPolicy): PopulatedAccessPolicy {
-//   const resourcePolicies: AccessPolicyResource[] = [];
-//   for (const rule of accessPolicy.resource) {
-//     const resourceTypes = rule.resourceType === '*' ? getResourceTypes() : [rule.resourceType];
-//     for (const resourceType of resourceTypes) {
-//       const scopedRule: AccessPolicyResource = {
-//         ...rule,
-//         resourceType,
-//         criteria: rule.criteria?.replace(/^\*\?/, `${resourceType}?`),
-//       };
-//       if (OPERATION_MANAGED_CLINICAL_RESOURCES.has(resourceType)) {
-//         const interactions = scopedRule.interaction ?? [...readInteractions, 'create', 'update', 'delete'];
-//         scopedRule.readonly = true;
-//         scopedRule.interaction = interactions.filter(
-//           (interaction) => !['create', 'update', 'delete'].includes(interaction)
-//         );
-//       }
-//       resourcePolicies.push(scopedRule);
-//     }
-//   }
-//   return { ...accessPolicy, resource: resourcePolicies };
-// }
-
 const practitionerPatientCriteria: Record<string, string[]> = {
   Patient: ['general-practitioner'],
   AllergyIntolerance: ['patient:Patient.general-practitioner'],
@@ -317,46 +204,6 @@ const practitionerPatientCriteria: Record<string, string[]> = {
   MedicationStatement: ['patient:Patient.general-practitioner'],
   Observation: ['patient:Patient.general-practitioner'],
 };
-
-// old implementation, keep for reference
-//   return accessPolicy;
-// }
-// 
-// /** Keeps clinical record writes behind server-side operations for every project user. */
-// function restrictClinicalWrites(accessPolicy: PopulatedAccessPolicy): PopulatedAccessPolicy {
-//   const resourcePolicies: AccessPolicyResource[] = [];
-//   for (const rule of accessPolicy.resource) {
-//     const resourceTypes = rule.resourceType === '*' ? getResourceTypes() : [rule.resourceType];
-//     for (const resourceType of resourceTypes) {
-//       const scopedRule: AccessPolicyResource = {
-//         ...rule,
-//         resourceType,
-//         criteria: rule.criteria?.replace(/^\*\?/, `${resourceType}?`),
-//       };
-//       if (OPERATION_MANAGED_CLINICAL_RESOURCES.has(resourceType)) {
-//         const interactions = scopedRule.interaction ?? [...readInteractions, 'create', 'update', 'delete'];
-//         scopedRule.readonly = true;
-//         scopedRule.interaction = interactions.filter(
-//           (interaction) => !['create', 'update', 'delete'].includes(interaction)
-//         );
-//       }
-//       resourcePolicies.push(scopedRule);
-//     }
-//   }
-//   return { ...accessPolicy, resource: resourcePolicies };
-// }
-// 
-// const practitionerPatientCriteria: Record<string, string[]> = {
-//   Patient: ['general-practitioner'],
-//   AllergyIntolerance: ['patient:Patient.general-practitioner'],
-//   Appointment: ['actor:Patient.general-practitioner'],
-//   Condition: ['patient:Patient.general-practitioner'],
-//   Encounter: ['patient:Patient.general-practitioner'],
-//   MedicationAdministration: ['patient:Patient.general-practitioner'],
-//   MedicationRequest: ['patient:Patient.general-practitioner'],
-//   MedicationStatement: ['patient:Patient.general-practitioner'],
-//   Observation: ['patient:Patient.general-practitioner'],
-// };
 
 /**
  * Applies assignment-based restrictions to Practitioner repositories. Access policies are additive,
@@ -538,7 +385,6 @@ function restrictPatientSelfServiceAccess(
   return { ...accessPolicy, resource: resourcePolicies };
 }
 
-// FIXME: check null values
 /**
  * Reconciles a project membership's default access policy with its admin flag.
  *
@@ -570,62 +416,6 @@ export function reconcileDefaultAccessPolicy<T extends ProjectMembership>(projec
   }
   return membership;
 }
-
-// old implementation, keep for reference
-//         `_id=${encodeURIComponent(resolveId({ reference: patientReference }) ?? '')}`,
-//       ]
-//         .filter(Boolean)
-//         .join('&');
-//       const selfRule: AccessPolicyResource = {
-//         ...rule,
-//         resourceType: 'Patient',
-//         criteria: `Patient?${criteria}`,
-//         compartment: undefined,
-//         readonlyFields: [...new Set([...(rule.readonlyFields ?? []), ...patientSelfServiceReadonlyFields])],
-//       };
-//       if (!selfRule.readonly) {
-//         const interactions = selfRule.interaction ?? [...readInteractions, 'create', 'update', 'delete'];
-//         selfRule.interaction = interactions.filter(
-//           (interaction) => interaction !== 'create' && interaction !== 'delete'
-//         );
-//       }
-//       resourcePolicies.push(selfRule);
-//     }
-//   }
-//   return { ...accessPolicy, resource: resourcePolicies };
-// }
-// 
-// /**
-//  * Reconciles a project membership's default access policy with its admin flag.
-//  *
-//  * The `admin` flag does not bypass the access policy, so toggling it without also swapping the
-//  * access policy leaves a member "half-upgraded" (e.g. an admin still blocked from editing knowledge
-//  * resources by the Practitioner default). This keeps the two in sync: when the membership's current
-//  * access policy is exactly the *other* role's recognized project default, it is swapped to the
-//  * default that matches the current admin flag. Custom (non-default) access policies are left
-//  * untouched, and the operation is idempotent.
-//  * @param project - The project, which holds the recognized role defaults in `defaultAccessPolicies`.
-//  * @param membership - The project membership to reconcile.
-//  * @returns The membership, with its `accessPolicy` swapped to the matching role default if needed.
-//  */
-// export function reconcileDefaultAccessPolicy<T extends ProjectMembership>(project: Project, membership: T): T {
-//   const defaults = project.defaultAccessPolicies;
-//   const currentPolicy = membership.accessPolicy?.reference;
-//   if (!defaults || !currentPolicy) {
-//     return membership;
-//   }
-// 
-//   const practitionerDefault = defaults.find((p) => p.profileType === 'Practitioner')?.accessPolicy;
-//   const adminDefault = defaults.find((p) => p.profileType === 'Admin')?.accessPolicy;
-// 
-//   if (membership.admin && adminDefault && currentPolicy === practitionerDefault?.reference) {
-//     return { ...membership, accessPolicy: adminDefault };
-//   }
-//   if (!membership.admin && practitionerDefault && currentPolicy === adminDefault?.reference) {
-//     return { ...membership, accessPolicy: practitionerDefault };
-//   }
-//   return membership;
-// }
 
 /**
  * Builds a parameterized compound access policy.
@@ -684,4 +474,170 @@ export async function buildAccessPolicy(membership: ProjectMembership): Promise<
   };
 }
 
-// TODO: implement remaining handlers
+/**
+ * Reads an access policy and replaces all variables.
+ * @param systemRepo - The system repository.
+ * @param access - The access policy and parameters.
+ * @param profile - The user profile.
+ * @param accessPolicyMap - Map of already-fetched access policies to avoid redundant lookups.
+ * @returns The AccessPolicy with variables resolved.
+ */
+async function buildAccessPolicyResources(
+  systemRepo: SystemRepository,
+  access: ProjectMembershipAccess,
+  profile: Reference<ProfileResource>,
+  accessPolicyMap: Map<string, AccessPolicy>
+): Promise<AccessPolicy> {
+  const accessPolicyReference = access.policy;
+  const policyReferenceString = getReferenceString(accessPolicyReference);
+  if (!isString(policyReferenceString)) {
+    throw new Error('Access policy reference is required');
+  }
+
+  let original = accessPolicyMap.get(policyReferenceString);
+  if (!original) {
+    try {
+      original = await systemRepo.readReference(accessPolicyReference);
+      accessPolicyMap.set(policyReferenceString, original);
+    } catch {
+      // Intentionally catch and rethrow with a generic error message for security
+      // (don't expose access policy details during login)
+      throw new OperationOutcomeError(
+        badRequest(
+          'Cannot authenticate: Invalid access policy configuration. Please contact your administrator to update your project membership.'
+        )
+      );
+    }
+  }
+
+  const params = access.parameter || [];
+  params.push({ name: 'profile', valueReference: profile });
+  if (!params.some((p) => p.name === 'patient')) {
+    params.push({ name: 'patient', valueReference: profile });
+  }
+  let json = JSON.stringify(original);
+  for (const param of params) {
+    if (param.valueString) {
+      json = json.replaceAll(`%${param.name}`, param.valueString);
+    } else if (param.valueReference) {
+      json = json.replaceAll(`%${param.name}.id`, resolveId(param.valueReference) as string);
+      json = json.replaceAll(`%${param.name}`, param.valueReference.reference as string);
+    }
+  }
+  return JSON.parse(json) as AccessPolicy;
+}
+
+/**
+ * Adds default resource types to the access policy.
+ * Once upon a time, all users automatically had access to "system" resource types such as StructureDefinition.
+ * But now, users must have explicit access to these resource types.
+ * Unfortunately, there are many clients that depend on this behavior.
+ * So, we add these resource types to the access policy if they are not already present.
+ * @param resourcePolicies - The existing set of resource policies.
+ */
+function addDefaultResourceTypes(resourcePolicies: AccessPolicyResource[]): void {
+  const defaultResourceTypes = ['SearchParameter', 'StructureDefinition'];
+  for (const resourceType of defaultResourceTypes) {
+    if (!resourcePolicies.some((r) => r.resourceType === resourceType)) {
+      resourcePolicies.push({
+        resourceType,
+        readonly: true,
+      });
+    }
+  }
+}
+
+/**
+ * Updates the access policy to include project admin rules.
+ * This includes ensuring no admin rights for non-admins and restricted access for admins.
+ * @param project - The project.
+ * @param membership - The active project membership.
+ * @param accessPolicy - The existing access policy.
+ * @returns Updated access policy with all project admin rules applied.
+ */
+function applyProjectAdminAccessPolicy(
+  project: Project,
+  membership: ProjectMembership,
+  accessPolicy: PopulatedAccessPolicy
+): PopulatedAccessPolicy {
+  if (project.superAdmin) {
+    for (const adminResourceType of projectAdminResourceTypes) {
+      if (!accessPolicy.resource.some((r) => r.resourceType === adminResourceType)) {
+        accessPolicy.resource.push({ resourceType: adminResourceType });
+      }
+    }
+  } else if (membership.admin) {
+    // If the user is a project admin,
+    // then grant limited access to the project admin resource types
+    accessPolicy.resource = accessPolicy.resource?.filter((r) => !projectAdminResourceTypes.includes(r.resourceType));
+
+    // Project admins can edit their own project
+    accessPolicy.resource.push(
+      {
+        resourceType: 'AccessPolicy',
+        criteria: `AccessPolicy?_project=${resolveId(membership.project)}`,
+      },
+      {
+        // Project admins have full access to their own project, except for a few sensitive fields
+        resourceType: 'Project',
+        criteria: `Project?_id=${resolveId(membership.project)}`,
+        readonlyFields: ['active', 'features', 'link', 'systemSetting'],
+        hiddenFields: ['superAdmin', 'systemSecret', 'strictMode'],
+        interaction: ['read', 'vread', 'update', 'history', 'create', 'search'], // Everything except delete
+      },
+      {
+        // Project admins have read-only access to linked projects, and cannot see sensitive fields
+        resourceType: 'Project',
+        hiddenFields: ['superAdmin', 'setting', 'systemSetting', 'secret', 'systemSecret', 'strictMode'],
+        interaction: ['read', 'vread', 'history', 'search'], // Read-only access to linked projects
+      },
+      {
+        resourceType: 'ProjectMembership',
+        criteria: `ProjectMembership?_project=${resolveId(membership.project)}`,
+        readonlyFields: ['project', 'user'],
+      },
+      {
+        resourceType: 'UserSecurityRequest',
+        criteria: `UserSecurityRequest?_project=${resolveId(membership.project)}`,
+        readonly: true,
+      },
+      {
+        resourceType: 'User',
+        criteria: `User?_project=${resolveId(membership.project)}`,
+        hiddenFields: ['passwordHash', 'mfaSecret'],
+        readonlyFields: ['email', 'emailVerified', 'mfaEnrolled', 'project'],
+      },
+      {
+        resourceType: 'Cron',
+        criteria: `Cron?_project=${resolveId(membership.project)}`,
+      },
+      {
+        resourceType: 'Package',
+        readonly: true,
+      },
+      {
+        resourceType: 'PackageRelease',
+        readonly: true,
+      },
+      {
+        resourceType: 'PackageInstallation',
+        readonly: true,
+      }
+    );
+  } else {
+    // Preserve policy reads, including wildcard grants, but never grant non-admins policy writes.
+    const policyReadRules = accessPolicy.resource
+      .filter((r) => r.resourceType === 'AccessPolicy' || r.resourceType === '*')
+      .map((r) => ({
+        ...r,
+        resourceType: 'AccessPolicy',
+        criteria: r.criteria?.replace(/^\*\?/, 'AccessPolicy?'),
+        interaction: r.interaction?.filter((i) => readInteractions.includes(i)) ?? [...readInteractions],
+      }));
+
+    accessPolicy.resource = accessPolicy.resource.filter((r) => !projectAdminResourceTypes.includes(r.resourceType));
+    accessPolicy.resource.push(...policyReadRules);
+  }
+
+  return accessPolicy;
+}
