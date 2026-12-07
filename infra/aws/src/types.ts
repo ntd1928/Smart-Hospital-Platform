@@ -45,54 +45,6 @@ export interface SmartHospitalInfraConfig {
   aiModel?: string;
 }
 
-// old implementation, keep for reference
-// // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
-// // SPDX-FileCopyrightText: Copyright 2026 Smart Hospital Platform contributors
-// // SPDX-License-Identifier: Apache-2.0
-// 
-// /** Configuration for one Smart Hospital AWS environment. No credential values belong here. */
-// export interface SmartHospitalInfraConfig {
-//   account: string;
-//   region: string;
-//   availabilityZones: string[];
-//   stackName: string;
-//   environment: string;
-//   adminEmail: string;
-//   hostedZoneId: string;
-//   hostedZoneName: string;
-//   appSubdomain: string;
-//   apiSubdomain: string;
-//   certificateArn: string;
-//   /** Tasks per service. Use 0 for the first deploy, run the bootstrap task, then raise it. */
-//   desiredCount: number;
-//   /** Sender shown in system messages. Email delivery is disabled; defaults to no-reply at the hosted zone. */
-//   supportEmail?: string;
-//   /** PostgreSQL pool size per API task. Defaults to 20 so scaled-out tasks stay within the RDS limit. */
-//   databaseMaxConnections?: number;
-//   /** Receives CloudWatch alarm and budget notifications. Defaults to adminEmail. */
-//   alarmEmail?: string;
-//   /** Monthly AWS cost budget in USD; notifies at 80% actual and 100% forecast. Defaults to 150. */
-//   monthlyBudgetUsd?: number;
-//   /** Upper bound for API service autoscaling. Defaults to 3. */
-//   maxTaskCount?: number;
-//   /** IPv4 CIDR ranges (e.g. load-test machines) that bypass the WAF rate-based rule. */
-//   wafAllowlistCidrs?: string[];
-//   /** Requests per client IP in any 5-minute window before WAF blocks it. Defaults to 3000. */
-//   wafRateLimitPer5Min?: number;
-//   /** GitHub repository ("owner/name") allowed to deploy through OIDC. Omit to skip the deploy role. */
-//   githubRepository?: string;
-//   /** Existing GitHub Actions OIDC provider in the account. Omit to create one (only one may exist per account). */
-//   githubOidcProviderArn?: string;
-//   /** GitHub environment whose jobs may assume the deploy role. Defaults to staging. */
-//   githubEnvironment?: string;
-//   /** Turns the AI assistant on. Defaults to false; the API key lives only in the AiApiKey secret. */
-//   aiEnabled?: boolean;
-//   /** OpenAI-compatible chat completions base URL of the AI provider. */
-//   aiBaseUrl?: string;
-//   /** Model name passed to the AI provider. */
-//   aiModel?: string;
-// }
-
 export const DEFAULT_DATABASE_MAX_CONNECTIONS = 20;
 export const DEFAULT_MONTHLY_BUDGET_USD = 150;
 export const DEFAULT_MAX_TASK_COUNT = 3;
@@ -113,138 +65,12 @@ function isIpv4Cidr(value: unknown): boolean {
   return octets.every((octet) => octet <= 255) && prefix >= 8 && prefix <= 32;
 }
 
-// old implementation, keep for reference
-// // SPDX-License-Identifier: Apache-2.0
-// 
-// /** Configuration for one Smart Hospital AWS environment. No credential values belong here. */
-// export interface SmartHospitalInfraConfig {
-//   account: string;
-//   region: string;
-//   availabilityZones: string[];
-//   stackName: string;
-//   environment: string;
-//   adminEmail: string;
-//   hostedZoneId: string;
-//   hostedZoneName: string;
-//   appSubdomain: string;
-//   apiSubdomain: string;
-//   certificateArn: string;
-//   /** Tasks per service. Use 0 for the first deploy, run the bootstrap task, then raise it. */
-//   desiredCount: number;
-//   /** Sender shown in system messages. Email delivery is disabled; defaults to no-reply at the hosted zone. */
-//   supportEmail?: string;
-//   /** PostgreSQL pool size per API task. Defaults to 20 so scaled-out tasks stay within the RDS limit. */
-//   databaseMaxConnections?: number;
-//   /** Receives CloudWatch alarm and budget notifications. Defaults to adminEmail. */
-//   alarmEmail?: string;
-//   /** Monthly AWS cost budget in USD; notifies at 80% actual and 100% forecast. Defaults to 150. */
-//   monthlyBudgetUsd?: number;
-//   /** Upper bound for API service autoscaling. Defaults to 3. */
-//   maxTaskCount?: number;
-//   /** IPv4 CIDR ranges (e.g. load-test machines) that bypass the WAF rate-based rule. */
-//   wafAllowlistCidrs?: string[];
-//   /** Requests per client IP in any 5-minute window before WAF blocks it. Defaults to 3000. */
-//   wafRateLimitPer5Min?: number;
-//   /** GitHub repository ("owner/name") allowed to deploy through OIDC. Omit to skip the deploy role. */
-//   githubRepository?: string;
-//   /** Existing GitHub Actions OIDC provider in the account. Omit to create one (only one may exist per account). */
-//   githubOidcProviderArn?: string;
-//   /** GitHub environment whose jobs may assume the deploy role. Defaults to staging. */
-//   githubEnvironment?: string;
-//   /** Turns the AI assistant on. Defaults to false; the API key lives only in the AiApiKey secret. */
-//   aiEnabled?: boolean;
-//   /** OpenAI-compatible chat completions base URL of the AI provider. */
-//   aiBaseUrl?: string;
-//   /** Model name passed to the AI provider. */
-//   aiModel?: string;
-// }
-// 
-// export const DEFAULT_DATABASE_MAX_CONNECTIONS = 20;
-// export const DEFAULT_MONTHLY_BUDGET_USD = 150;
-// export const DEFAULT_MAX_TASK_COUNT = 3;
-// export const DEFAULT_WAF_RATE_LIMIT_PER_5_MIN = 3000;
-// export const DEFAULT_GITHUB_ENVIRONMENT = 'staging';
-// 
-// const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// 
-// function isIpv4Cidr(value: unknown): boolean {
-//   const match =
-//     typeof value === 'string' ? /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value) : null;
-//   if (!match) {
-//     return false;
-//   }
-//   const octets = match.slice(1, 5).map(Number);
-//   const prefix = Number(match[5]);
-//   // A prefix shorter than /8 would exempt a large part of the internet from rate limiting
-//   return octets.every((octet) => octet <= 255) && prefix >= 8 && prefix <= 32;
-// }
-
 function optionalInteger(config: Record<string, unknown>, key: string, min: number, max: number): void {
   const value = config[key];
   if (value !== undefined && (!Number.isInteger(value) || (value as number) < min || (value as number) > max)) {
     throw new Error(`Infrastructure "${key}" must be an integer between ${min} and ${max}`);
   }
 }
-
-// NOTE: temporary workaround
-// old implementation, keep for reference
-//   certificateArn: string;
-//   /** Tasks per service. Use 0 for the first deploy, run the bootstrap task, then raise it. */
-//   desiredCount: number;
-//   /** Sender shown in system messages. Email delivery is disabled; defaults to no-reply at the hosted zone. */
-//   supportEmail?: string;
-//   /** PostgreSQL pool size per API task. Defaults to 20 so scaled-out tasks stay within the RDS limit. */
-//   databaseMaxConnections?: number;
-//   /** Receives CloudWatch alarm and budget notifications. Defaults to adminEmail. */
-//   alarmEmail?: string;
-//   /** Monthly AWS cost budget in USD; notifies at 80% actual and 100% forecast. Defaults to 150. */
-//   monthlyBudgetUsd?: number;
-//   /** Upper bound for API service autoscaling. Defaults to 3. */
-//   maxTaskCount?: number;
-//   /** IPv4 CIDR ranges (e.g. load-test machines) that bypass the WAF rate-based rule. */
-//   wafAllowlistCidrs?: string[];
-//   /** Requests per client IP in any 5-minute window before WAF blocks it. Defaults to 3000. */
-//   wafRateLimitPer5Min?: number;
-//   /** GitHub repository ("owner/name") allowed to deploy through OIDC. Omit to skip the deploy role. */
-//   githubRepository?: string;
-//   /** Existing GitHub Actions OIDC provider in the account. Omit to create one (only one may exist per account). */
-//   githubOidcProviderArn?: string;
-//   /** GitHub environment whose jobs may assume the deploy role. Defaults to staging. */
-//   githubEnvironment?: string;
-//   /** Turns the AI assistant on. Defaults to false; the API key lives only in the AiApiKey secret. */
-//   aiEnabled?: boolean;
-//   /** OpenAI-compatible chat completions base URL of the AI provider. */
-//   aiBaseUrl?: string;
-//   /** Model name passed to the AI provider. */
-//   aiModel?: string;
-// }
-// 
-// export const DEFAULT_DATABASE_MAX_CONNECTIONS = 20;
-// export const DEFAULT_MONTHLY_BUDGET_USD = 150;
-// export const DEFAULT_MAX_TASK_COUNT = 3;
-// export const DEFAULT_WAF_RATE_LIMIT_PER_5_MIN = 3000;
-// export const DEFAULT_GITHUB_ENVIRONMENT = 'staging';
-// 
-// const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// 
-// function isIpv4Cidr(value: unknown): boolean {
-//   const match =
-//     typeof value === 'string' ? /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value) : null;
-//   if (!match) {
-//     return false;
-//   }
-//   const octets = match.slice(1, 5).map(Number);
-//   const prefix = Number(match[5]);
-//   // A prefix shorter than /8 would exempt a large part of the internet from rate limiting
-//   return octets.every((octet) => octet <= 255) && prefix >= 8 && prefix <= 32;
-// }
-// 
-// function optionalInteger(config: Record<string, unknown>, key: string, min: number, max: number): void {
-//   const value = config[key];
-//   if (value !== undefined && (!Number.isInteger(value) || (value as number) < min || (value as number) > max)) {
-//     throw new Error(`Infrastructure "${key}" must be an integer between ${min} and ${max}`);
-//   }
-// }
 
 export function parseInfraConfig(value: unknown): SmartHospitalInfraConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
