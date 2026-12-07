@@ -15,8 +15,15 @@ export interface SmartHospitalInfraConfig {
   appSubdomain: string;
   apiSubdomain: string;
   certificateArn: string;
+  /** Tasks per service. Use 0 for the first deploy, run the bootstrap task, then raise it. */
   desiredCount: number;
+  /** Sender shown in system messages. Email delivery is disabled; defaults to no-reply at the hosted zone. */
+  supportEmail?: string;
+  /** PostgreSQL pool size per API task. Defaults to 20 so scaled-out tasks stay within the RDS limit. */
+  databaseMaxConnections?: number;
 }
+
+export const DEFAULT_DATABASE_MAX_CONNECTIONS = 20;
 
 export function parseInfraConfig(value: unknown): SmartHospitalInfraConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -72,8 +79,22 @@ export function parseInfraConfig(value: unknown): SmartHospitalInfraConfig {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.adminEmail as string)) {
     throw new Error('Infrastructure "adminEmail" must be a valid email address');
   }
-  if (!Number.isInteger(config.desiredCount) || (config.desiredCount as number) < 1) {
-    throw new Error('Infrastructure "desiredCount" must be a positive integer');
+  if (!Number.isInteger(config.desiredCount) || (config.desiredCount as number) < 0) {
+    throw new Error('Infrastructure "desiredCount" must be a non-negative integer');
+  }
+  if (
+    config.supportEmail !== undefined &&
+    (typeof config.supportEmail !== 'string' || !/^[^<>]*<?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>?$/.test(config.supportEmail))
+  ) {
+    throw new Error('Infrastructure "supportEmail" must be an email address, optionally with a display name');
+  }
+  if (
+    config.databaseMaxConnections !== undefined &&
+    (!Number.isInteger(config.databaseMaxConnections) ||
+      (config.databaseMaxConnections as number) < 5 ||
+      (config.databaseMaxConnections as number) > 50)
+  ) {
+    throw new Error('Infrastructure "databaseMaxConnections" must be an integer between 5 and 50');
   }
   if (config.appSubdomain === config.apiSubdomain) {
     throw new Error('Infrastructure appSubdomain and apiSubdomain must differ');

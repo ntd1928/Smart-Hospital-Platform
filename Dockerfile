@@ -27,6 +27,8 @@ COPY --from=production-dependencies /app/node_modules ./node_modules
 COPY --from=production-dependencies /app/packages/server ./packages/server
 COPY --from=server-build /app/packages/server/dist ./packages/server/dist
 COPY packages/server/medplum.config.json ./packages/server/medplum.config.json
+# Public Amazon RDS root CAs; cloud tasks point NODE_EXTRA_CA_CERTS here to verify database TLS
+COPY docker/certs/rds-global-bundle.pem ./docker/certs/rds-global-bundle.pem
 COPY LICENSE.txt NOTICE ./
 RUN mkdir -p /app/packages/server/binary && chown node:node /app/packages/server/binary
 WORKDIR /app/packages/server

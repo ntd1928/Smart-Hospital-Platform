@@ -21,8 +21,27 @@ import { getGlobalSystemRepo, getProjectSystemRepo } from '../packages/server/sr
 const root = path.resolve(import.meta.dirname, '..');
 process.chdir(path.join(root, 'packages/server'));
 const config = await loadConfig('file:medplum.config.json,env');
-const password = process.env.DEMO_PASSWORD ?? 'HospitalDemo!2026';
-if (process.env.NODE_ENV === 'production') throw new Error('Demo seed is local-only');
+const LOCAL_DEMO_PASSWORD = 'HospitalDemo!2026';
+const seedTarget = process.env.SEED_TARGET ?? 'local';
+if (seedTarget !== 'local' && seedTarget !== 'staging') {
+  throw new Error('SEED_TARGET must be "local" or "staging"');
+}
+if (process.env.NODE_ENV === 'production' && seedTarget !== 'staging') {
+  throw new Error('Demo seed is local-only; set SEED_TARGET=staging for the cloud bootstrap task');
+}
+const password = process.env.DEMO_PASSWORD ?? (seedTarget === 'local' ? LOCAL_DEMO_PASSWORD : '');
+if (seedTarget === 'staging' && (password.length < 12 || password === LOCAL_DEMO_PASSWORD)) {
+  throw new Error('Staging seed requires DEMO_PASSWORD with at least 12 characters, different from the local default');
+}
+// On an empty database initAppServices creates the super-admin; on staging it must never fall back to built-in defaults
+if (
+  seedTarget === 'staging' &&
+  (!config.defaultSuperAdminEmail || (config.defaultSuperAdminPassword ?? '').length < 20)
+) {
+  throw new Error(
+    'Staging seed requires MEDPLUM_DEFAULT_SUPER_ADMIN_EMAIL and a generated MEDPLUM_DEFAULT_SUPER_ADMIN_PASSWORD (20+ characters)'
+  );
+}
 await initAppServices(config);
 try {
   const globalRepo = getGlobalSystemRepo();
@@ -205,11 +224,17 @@ try {
     isolatedProjectId: isolatedProject.id,
     isolatedPatientId: isolatedPatient.id,
   };
-  await mkdir(path.join(root, '.runtime'), { recursive: true });
-  await writeFile(path.join(root, '.runtime/demo.json'), JSON.stringify(manifest, null, 2));
+  if (seedTarget === 'local') {
+    await mkdir(path.join(root, '.runtime'), { recursive: true });
+    await writeFile(path.join(root, '.runtime/demo.json'), JSON.stringify(manifest, null, 2));
+  } else {
+    // Cloud tasks have no shared volume; the manifest holds only resource ids and is read back from the task log
+    console.log(`SEED_MANIFEST ${JSON.stringify(manifest)}`);
+  }
   console.log(
     JSON.stringify({
       seeded: true,
+      target: seedTarget,
       projectId: project.id,
       patients: patients.length,
       doctors: doctors.length,

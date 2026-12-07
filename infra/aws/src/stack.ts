@@ -27,9 +27,15 @@ import { Construct } from 'constructs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SmartHospitalInfraConfig } from './types';
+import { DEFAULT_DATABASE_MAX_CONNECTIONS } from './types';
 
 const sourceDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(sourceDir, '../../..');
+/** Public Amazon RDS root CA bundle baked into the server and seed images (docker/certs). */
+export const RDS_CA_BUNDLE_PATH = '/app/docker/certs/rds-global-bundle.pem';
+/** First boot runs migrations and loads FHIR definitions; keep health checks from killing it early. */
+export const API_CONTAINER_START_PERIOD_SECONDS = 300;
+export const API_HEALTH_CHECK_GRACE_SECONDS = 600;
 
 export class SmartHospitalInfraStack extends Stack {
   constructor(scope: Construct, config: SmartHospitalInfraConfig) {
@@ -187,6 +193,12 @@ export class SmartHospitalInfraStack extends Stack {
     apiSecurityGroup.addIngressRule(albSecurityGroup, ec2.Port.tcp(8103));
     databaseSecurityGroup.addIngressRule(apiSecurityGroup, ec2.Port.tcp(5432));
     cacheSecurityGroup.addIngressRule(apiSecurityGroup, ec2.Port.tcp(6379));
+    const bootstrapSecurityGroup = new ec2.SecurityGroup(this, 'BootstrapSecurityGroup', {
+      vpc,
+      description: 'One-off bootstrap task: outbound only, reaches PostgreSQL and Redis',
+    });
+    databaseSecurityGroup.addIngressRule(bootstrapSecurityGroup, ec2.Port.tcp(5432));
+    cacheSecurityGroup.addIngressRule(bootstrapSecurityGroup, ec2.Port.tcp(6379));
 
     const certificate = acm.Certificate.fromCertificateArn(this, 'Certificate', config.certificateArn);
     const loadBalancer = new elbv2.ApplicationLoadBalancer(this, 'LoadBalancer', {
@@ -239,6 +251,52 @@ export class SmartHospitalInfraStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
+    const bootstrapLogGroup = new logs.LogGroup(this, 'BootstrapLogGroup', {
+      logGroupName: `/smart-hospital/${config.environment}/bootstrap`,
+      retention: logs.RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    const demoPasswordSecret = new secretsmanager.Secret(this, 'DemoPassword', {
+      description: `Generated password for the ${config.environment} demo accounts created by the bootstrap task`,
+      generateSecretString: {
+        secretStringTemplate: '{}',
+        generateStringKey: 'password',
+        passwordLength: 24,
+        excludeCharacters: '"\'\\`$',
+        requireEachIncludedType: true,
+      },
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // Shared by the API service and the one-off bootstrap task so both reach the same database and cache.
+    // Whichever starts first on an empty database creates the super-admin, so both must carry its generated credentials.
+    const backendEnvironment: Record<string, string> = {
+      MEDPLUM_BASE_URL: apiBaseUrl,
+      MEDPLUM_APP_BASE_URL: appBaseUrl,
+      MEDPLUM_STORAGE_BASE_URL: `https://${storageBucket.bucketRegionalDomainName}/binary/`,
+      MEDPLUM_BINARY_STORAGE: `s3:${storageBucket.bucketName}`,
+      MEDPLUM_DATABASE_HOST: database.dbInstanceEndpointAddress,
+      MEDPLUM_DATABASE_PORT: database.dbInstanceEndpointPort,
+      MEDPLUM_DATABASE_DBNAME: 'smart_hospital',
+      MEDPLUM_DATABASE_USERNAME: 'medplum',
+      MEDPLUM_DATABASE_SSL_REQUIRE: 'true',
+      MEDPLUM_DATABASE_MAX_CONNECTIONS: String(config.databaseMaxConnections ?? DEFAULT_DATABASE_MAX_CONNECTIONS),
+      MEDPLUM_REDIS_HOST: cache.attrPrimaryEndPointAddress,
+      MEDPLUM_REDIS_PORT: '6379',
+      MEDPLUM_REDIS_TLS: '{}',
+      MEDPLUM_AWS_REGION: config.region,
+      MEDPLUM_EMAIL_PROVIDER: 'none',
+      MEDPLUM_SUPPORT_EMAIL: config.supportEmail ?? `Smart Hospital <no-reply@${config.hostedZoneName}>`,
+      NODE_EXTRA_CA_CERTS: RDS_CA_BUNDLE_PATH,
+      MEDPLUM_DEFAULT_SUPER_ADMIN_EMAIL: config.adminEmail,
+    };
+    const backendSecrets: Record<string, ecs.Secret> = {
+      MEDPLUM_DATABASE_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
+      MEDPLUM_REDIS_PASSWORD: ecs.Secret.fromSecretsManager(cacheSecret, 'password'),
+      MEDPLUM_DEFAULT_SUPER_ADMIN_PASSWORD: ecs.Secret.fromSecretsManager(adminSecret, 'password'),
+    };
+
     const apiTask = new ecs.FargateTaskDefinition(this, 'ApiTask', { cpu: 512, memoryLimitMiB: 1024 });
     storageBucket.grantReadWrite(apiTask.taskRole, 'binary/*');
     storageBucket.grantDelete(apiTask.taskRole, 'binary/*');
@@ -253,27 +311,10 @@ export class SmartHospitalInfraStack extends Stack {
       ),
       logging: ecs.LogDrivers.awsLogs({ logGroup: apiLogGroup, streamPrefix: 'api' }),
       environment: {
-        MEDPLUM_BASE_URL: apiBaseUrl,
-        MEDPLUM_APP_BASE_URL: appBaseUrl,
-        MEDPLUM_STORAGE_BASE_URL: `https://${storageBucket.bucketRegionalDomainName}/binary/`,
-        MEDPLUM_BINARY_STORAGE: `s3:${storageBucket.bucketName}`,
+        ...backendEnvironment,
         MEDPLUM_PORT: '8103',
-        MEDPLUM_DATABASE_HOST: database.dbInstanceEndpointAddress,
-        MEDPLUM_DATABASE_PORT: database.dbInstanceEndpointPort,
-        MEDPLUM_DATABASE_DBNAME: 'smart_hospital',
-        MEDPLUM_DATABASE_USERNAME: 'medplum',
-        MEDPLUM_DATABASE_SSL_REQUIRE: 'true',
-        MEDPLUM_REDIS_HOST: cache.attrPrimaryEndPointAddress,
-        MEDPLUM_REDIS_PORT: '6379',
-        MEDPLUM_REDIS_TLS: '{}',
-        MEDPLUM_AWS_REGION: config.region,
-        MEDPLUM_DEFAULT_SUPER_ADMIN_EMAIL: config.adminEmail,
       },
-      secrets: {
-        MEDPLUM_DATABASE_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
-        MEDPLUM_REDIS_PASSWORD: ecs.Secret.fromSecretsManager(cacheSecret, 'password'),
-        MEDPLUM_DEFAULT_SUPER_ADMIN_PASSWORD: ecs.Secret.fromSecretsManager(adminSecret, 'password'),
-      },
+      secrets: backendSecrets,
       essential: true,
       healthCheck: {
         command: [
@@ -283,10 +324,30 @@ export class SmartHospitalInfraStack extends Stack {
         interval: Duration.seconds(30),
         timeout: Duration.seconds(5),
         retries: 3,
-        startPeriod: Duration.seconds(90),
+        startPeriod: Duration.seconds(API_CONTAINER_START_PERIOD_SECONDS),
       },
     });
     apiContainer.addPortMappings({ containerPort: 8103, protocol: ecs.Protocol.TCP });
+
+    // One-off task (not a service): runs migrations, FHIR definitions and the staging demo seed.
+    const bootstrapTask = new ecs.FargateTaskDefinition(this, 'BootstrapTask', { cpu: 512, memoryLimitMiB: 1024 });
+    bootstrapTask.addContainer('BootstrapContainer', {
+      image: ecs.ContainerImage.fromDockerImageAsset(
+        new ecrAssets.DockerImageAsset(this, 'SeedImage', {
+          directory: projectRoot,
+          file: 'Dockerfile',
+          target: 'seed',
+          platform: ecrAssets.Platform.LINUX_AMD64,
+        })
+      ),
+      logging: ecs.LogDrivers.awsLogs({ logGroup: bootstrapLogGroup, streamPrefix: 'bootstrap' }),
+      environment: { ...backendEnvironment, SEED_TARGET: 'staging' },
+      secrets: {
+        ...backendSecrets,
+        DEMO_PASSWORD: ecs.Secret.fromSecretsManager(demoPasswordSecret, 'password'),
+      },
+      essential: true,
+    });
 
     const webTask = new ecs.FargateTaskDefinition(this, 'WebTask', { cpu: 256, memoryLimitMiB: 512 });
     const webContainer = webTask.addContainer('WebContainer', {
@@ -320,7 +381,7 @@ export class SmartHospitalInfraStack extends Stack {
       assignPublicIp: false,
       securityGroups: [apiSecurityGroup],
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-      healthCheckGracePeriod: Duration.seconds(120),
+      healthCheckGracePeriod: Duration.seconds(API_HEALTH_CHECK_GRACE_SECONDS),
       circuitBreaker: { rollback: true },
     });
     const webService = new ecs.FargateService(this, 'WebService', {
@@ -368,5 +429,15 @@ export class SmartHospitalInfraStack extends Stack {
     new CfnOutput(this, 'DatabaseSecretArn', { value: databaseSecret.secretArn });
     new CfnOutput(this, 'RedisSecretArn', { value: cacheSecret.secretArn });
     new CfnOutput(this, 'BootstrapAdminSecretArn', { value: adminSecret.secretArn });
+    new CfnOutput(this, 'DemoPasswordSecretArn', { value: demoPasswordSecret.secretArn });
+    new CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
+    new CfnOutput(this, 'ApiServiceName', { value: apiService.serviceName });
+    new CfnOutput(this, 'WebServiceName', { value: webService.serviceName });
+    new CfnOutput(this, 'BootstrapTaskDefinitionArn', { value: bootstrapTask.taskDefinitionArn });
+    new CfnOutput(this, 'BootstrapSubnetIds', {
+      value: vpc.privateSubnets.map((subnet) => subnet.subnetId).join(','),
+    });
+    new CfnOutput(this, 'BootstrapSecurityGroupId', { value: bootstrapSecurityGroup.securityGroupId });
+    new CfnOutput(this, 'BootstrapLogGroupName', { value: bootstrapLogGroup.logGroupName });
   }
 }
