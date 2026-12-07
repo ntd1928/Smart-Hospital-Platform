@@ -694,7 +694,9 @@ footer {
     width: 100%;
     color: #111;
     background: #fff;
-    font: 11pt/1.45 Arial, sans-serif;
+    font:
+      11pt/1.45 Arial,
+      sans-serif;
   }
 
   .ehr-print-summary h1 {

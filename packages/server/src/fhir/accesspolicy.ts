@@ -183,7 +183,9 @@ function restrictClinicalWrites(accessPolicy: PopulatedAccessPolicy): PopulatedA
       if (OPERATION_MANAGED_CLINICAL_RESOURCES.has(resourceType)) {
         const interactions = scopedRule.interaction ?? [...readInteractions, 'create', 'update', 'delete'];
         scopedRule.readonly = true;
-        scopedRule.interaction = interactions.filter((interaction) => !['create', 'update', 'delete'].includes(interaction));
+        scopedRule.interaction = interactions.filter(
+          (interaction) => !['create', 'update', 'delete'].includes(interaction)
+        );
       }
       resourcePolicies.push(scopedRule);
     }
@@ -210,18 +212,26 @@ const practitionerPatientCriteria: Record<string, string[]> = {
  * @param practitionerReference - The authenticated Practitioner reference.
  * @returns An access policy restricted to assigned patient records and their clinical resources.
  */
-function restrictPractitionerPatientAccess(accessPolicy: PopulatedAccessPolicy, practitionerReference: string): PopulatedAccessPolicy {
+function restrictPractitionerPatientAccess(
+  accessPolicy: PopulatedAccessPolicy,
+  practitionerReference: string
+): PopulatedAccessPolicy {
   const resourcePolicies: AccessPolicyResource[] = [];
   for (const rule of accessPolicy.resource) {
     const resourceTypes = rule.resourceType === '*' ? getResourceTypes() : [rule.resourceType];
     for (const resourceType of resourceTypes) {
       const scopedSearchParameters = practitionerPatientCriteria[resourceType];
-      const criteriaFragments = scopedSearchParameters?.map((parameter) => `${parameter}=${encodeURIComponent(practitionerReference)}`);
+      const criteriaFragments = scopedSearchParameters?.map(
+        (parameter) => `${parameter}=${encodeURIComponent(practitionerReference)}`
+      );
       const baseCriteria = rule.criteria?.replace(/^\*\?/, `${resourceType}?`);
       const queryIndex = baseCriteria?.indexOf('?') ?? -1;
       const baseQuery = queryIndex >= 0 ? baseCriteria?.slice(queryIndex + 1) : undefined;
       const compartment = rule.compartment ? resolveId(rule.compartment) : undefined;
-      const existingCriteria = [baseQuery, ...(compartment ? [`_compartment=${encodeURIComponent(compartment)}`] : [])].filter(Boolean);
+      const existingCriteria = [
+        baseQuery,
+        ...(compartment ? [`_compartment=${encodeURIComponent(compartment)}`] : []),
+      ].filter(Boolean);
       const scopedRule: AccessPolicyResource = {
         ...rule,
         resourceType,
@@ -229,18 +239,36 @@ function restrictPractitionerPatientAccess(accessPolicy: PopulatedAccessPolicy, 
         compartment: undefined,
       };
       if (scopedSearchParameters) {
-        scopedRule.readonlyFields = [...new Set([...(scopedRule.readonlyFields ?? []), ...(resourceType === 'Patient' ? ['generalPractitioner'] : [])])];
-        if (resourceType === 'MedicationStatement' || resourceType === 'MedicationRequest' || resourceType === 'AllergyIntolerance' || resourceType === 'Condition' || resourceType === 'Observation') {
+        scopedRule.readonlyFields = [
+          ...new Set([
+            ...(scopedRule.readonlyFields ?? []),
+            ...(resourceType === 'Patient' ? ['generalPractitioner'] : []),
+          ]),
+        ];
+        if (
+          resourceType === 'MedicationStatement' ||
+          resourceType === 'MedicationRequest' ||
+          resourceType === 'AllergyIntolerance' ||
+          resourceType === 'Condition' ||
+          resourceType === 'Observation'
+        ) {
           scopedRule.readonly = true;
           const interactions = scopedRule.interaction ?? [...readInteractions, 'create', 'update', 'delete'];
-          scopedRule.interaction = interactions.filter((interaction) => interaction !== 'create' && interaction !== 'update' && interaction !== 'delete');
+          scopedRule.interaction = interactions.filter(
+            (interaction) => interaction !== 'create' && interaction !== 'update' && interaction !== 'delete'
+          );
         }
         if (resourceType === 'Patient' && !scopedRule.readonly) {
           const interactions = scopedRule.interaction ?? [...readInteractions, 'create', 'update', 'delete'];
-          scopedRule.interaction = interactions.filter((interaction) => interaction !== 'create' && interaction !== 'delete');
+          scopedRule.interaction = interactions.filter(
+            (interaction) => interaction !== 'create' && interaction !== 'delete'
+          );
         }
         for (const criteria of criteriaFragments ?? []) {
-          resourcePolicies.push({ ...scopedRule, criteria: `${resourceType}?${[...existingCriteria, criteria].join('&')}` });
+          resourcePolicies.push({
+            ...scopedRule,
+            criteria: `${resourceType}?${[...existingCriteria, criteria].join('&')}`,
+          });
         }
       } else {
         resourcePolicies.push(scopedRule);
@@ -251,11 +279,43 @@ function restrictPractitionerPatientAccess(accessPolicy: PopulatedAccessPolicy, 
 }
 
 const patientSelfServiceReadonlyFields = [
-  'resourceType', 'id', '_id', 'meta', 'implicitRules', '_implicitRules', 'language', '_language', 'text', 'contained',
-  'extension', 'modifierExtension', 'identifier', 'active', '_active', 'name', '_name', 'gender', '_gender',
-  'birthDate', '_birthDate', 'deceasedBoolean', '_deceasedBoolean', 'deceasedDateTime', '_deceasedDateTime',
-  'maritalStatus', '_maritalStatus', 'multipleBirthBoolean', '_multipleBirthBoolean', 'multipleBirthInteger',
-  '_multipleBirthInteger', 'photo', 'contact', 'communication', 'generalPractitioner', 'managingOrganization', 'link',
+  'resourceType',
+  'id',
+  '_id',
+  'meta',
+  'implicitRules',
+  '_implicitRules',
+  'language',
+  '_language',
+  'text',
+  'contained',
+  'extension',
+  'modifierExtension',
+  'identifier',
+  'active',
+  '_active',
+  'name',
+  '_name',
+  'gender',
+  '_gender',
+  'birthDate',
+  '_birthDate',
+  'deceasedBoolean',
+  '_deceasedBoolean',
+  'deceasedDateTime',
+  '_deceasedDateTime',
+  'maritalStatus',
+  '_maritalStatus',
+  'multipleBirthBoolean',
+  '_multipleBirthBoolean',
+  'multipleBirthInteger',
+  '_multipleBirthInteger',
+  'photo',
+  'contact',
+  'communication',
+  'generalPractitioner',
+  'managingOrganization',
+  'link',
 ];
 
 /**
@@ -264,20 +324,33 @@ const patientSelfServiceReadonlyFields = [
  * @param patientReference - The authenticated Patient reference.
  * @returns An access policy limited to reading/searching clinical medication/allergy data and updating the patient's contact data.
  */
-function restrictPatientSelfServiceAccess(accessPolicy: PopulatedAccessPolicy, patientReference: string): PopulatedAccessPolicy {
+function restrictPatientSelfServiceAccess(
+  accessPolicy: PopulatedAccessPolicy,
+  patientReference: string
+): PopulatedAccessPolicy {
   const resourcePolicies: AccessPolicyResource[] = [];
   for (const rule of accessPolicy.resource) {
     const resourceTypes = rule.resourceType === '*' ? getResourceTypes() : [rule.resourceType];
     for (const resourceType of resourceTypes) {
       if (resourceType !== 'Patient') {
-        const readonlyClinicalResources = ['AllergyIntolerance', 'Condition', 'MedicationRequest', 'MedicationStatement', 'Observation'];
+        const readonlyClinicalResources = [
+          'AllergyIntolerance',
+          'Condition',
+          'MedicationRequest',
+          'MedicationStatement',
+          'Observation',
+        ];
         resourcePolicies.push({
           ...rule,
           resourceType,
           criteria: rule.criteria?.replace(/^\*\?/, `${resourceType}?`),
           ...(readonlyClinicalResources.includes(resourceType) ? { readonly: true } : {}),
           ...(readonlyClinicalResources.includes(resourceType) && !rule.readonly
-            ? { interaction: (rule.interaction ?? [...readInteractions, 'create', 'update', 'delete']).filter((interaction) => interaction !== 'create' && interaction !== 'update' && interaction !== 'delete') }
+            ? {
+                interaction: (rule.interaction ?? [...readInteractions, 'create', 'update', 'delete']).filter(
+                  (interaction) => interaction !== 'create' && interaction !== 'update' && interaction !== 'delete'
+                ),
+              }
             : {}),
         });
         continue;
@@ -286,7 +359,11 @@ function restrictPatientSelfServiceAccess(accessPolicy: PopulatedAccessPolicy, p
       const queryIndex = baseCriteria?.indexOf('?') ?? -1;
       const baseQuery = queryIndex >= 0 ? baseCriteria?.slice(queryIndex + 1) : undefined;
       const compartment = rule.compartment ? resolveId(rule.compartment) : undefined;
-      const criteria = [baseQuery, ...(compartment ? [`_compartment=${encodeURIComponent(compartment)}`] : []), `_id=${encodeURIComponent(resolveId({ reference: patientReference }) ?? '')}`]
+      const criteria = [
+        baseQuery,
+        ...(compartment ? [`_compartment=${encodeURIComponent(compartment)}`] : []),
+        `_id=${encodeURIComponent(resolveId({ reference: patientReference }) ?? '')}`,
+      ]
         .filter(Boolean)
         .join('&');
       const selfRule: AccessPolicyResource = {
@@ -298,7 +375,9 @@ function restrictPatientSelfServiceAccess(accessPolicy: PopulatedAccessPolicy, p
       };
       if (!selfRule.readonly) {
         const interactions = selfRule.interaction ?? [...readInteractions, 'create', 'update', 'delete'];
-        selfRule.interaction = interactions.filter((interaction) => interaction !== 'create' && interaction !== 'delete');
+        selfRule.interaction = interactions.filter(
+          (interaction) => interaction !== 'create' && interaction !== 'delete'
+        );
       }
       resourcePolicies.push(selfRule);
     }

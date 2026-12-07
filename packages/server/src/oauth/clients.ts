@@ -9,8 +9,6 @@ import { getConfig } from '../config/loader';
  * Standard clients embeded in the Medplum server.
  *
  * Medplum CLI is represented as a special client with "medplum-cli" as its ID.
- *
- * Claude and ChatGPT are also included as standard clients as required by the MCP protocol.
  */
 let standardClients: ClientApplication[] | undefined = undefined;
 

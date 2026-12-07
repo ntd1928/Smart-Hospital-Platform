@@ -4,12 +4,13 @@ Giai đoạn hiện tại dùng CI, chưa dùng CD: chưa có staging, domain, c
 
 ## Pipeline
 
-[ci.yml](../../.github/workflows/ci.yml) chạy trên PR, push main/develop và thao tác Run workflow. Hai job chạy tuần tự:
+[ci.yml](../../.github/workflows/ci.yml) chạy trên PR, push main/develop và thao tác Run workflow. Quality chạy trước Integration; Infra chạy song song:
 
-| Check       | Thực hiện                                                                                                                         |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Quality     | Node theo .nvmrc, npm 11.21.1, npm ci, typecheck, lint, format, unit tests, build                                                 |
-| Integration | Runner riêng, cài Chromium, build/chạy toàn bộ Compose (PostgreSQL, Redis, seed, API, Nginx), healthcheck, API tests, browser E2E |
+| Check       | Thực hiện                                                                                                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Quality     | Node theo .nvmrc, npm 11.21.1, npm ci, typecheck, lint, format, unit tests, build                                                   |
+| Integration | Runner riêng, cài Chromium, build/chạy toàn bộ Compose (PostgreSQL, Redis, seed, API, Nginx), healthcheck, API tests, browser E2E   |
+| Infra       | `npm run verify:infra`: cài dependency riêng của `infra/aws`, typecheck, unit test CDK và `cdk synth` với `cdk.config.example.json` |
 
 Integration dùng cùng stack Compose demo để giữ REPEATABLE READ, Redis password/AOF và healthcheck. Seed phải hoàn tất trước API, Nginx chờ API healthy. CI copy fixture từ volume seed sang host trước khi test; E2E_EXTERNAL_SERVER=1 buộc browser kiểm tra SPA Nginx, không khởi động Vite. Mỗi job chạy trên GitHub-hosted Ubuntu 24.04 sạch, không đụng database local/staging. Đầu tiên seed/migration FHIR có thể mất vài phút. Xem [Docker](DOCKER.md).
 
@@ -27,7 +28,7 @@ Hủy run cũ cùng PR/branch khi có run mới; timeout giới hạn thời gia
 
 Trên local: làm theo README rồi chạy `npm run verify`. Có thể lint workflow bằng [actionlint](https://github.com/rhysd/actionlint). Chạy local xác nhận các lệnh, nhưng không chứng minh môi trường GitHub-hosted đã đạt.
 
-Sau push đầu tiên, vào Actions kiểm tra cả hai check và nhật ký. Maintainer bật branch protection/ruleset yêu cầu PR, reviewer và Quality/Integration. Chưa cấu hình những thiết lập remote này từ source; chưa có hosted run trước khi push. Nếu workflow không được chạy do Actions policy, maintainer phải cho phép các official actions đã pin.
+Sau push, vào Actions kiểm tra cả ba check và nhật ký. Maintainer bật branch protection/ruleset yêu cầu PR, reviewer và Quality/Integration/Infra. Job Infra tắt telemetry CDK (`CDK_DISABLE_CLI_TELEMETRY`), không cần AWS credential vì chỉ synth. Chưa cấu hình những thiết lập remote này từ source; chưa có hosted run trước khi push. Nếu workflow không được chạy do Actions policy, maintainer phải cho phép các official actions đã pin.
 
 Khi có staging: bổ sung Docker image, registry, environment approval, cloud identity (ưu tiên OIDC), migration/backup, healthcheck và rollback trong thiết kế CD riêng.
 
