@@ -30,11 +30,13 @@ test('staff books and cancels an appointment; the patient sees only their own li
     appointmentId = (await row.getAttribute('data-resource-id')) ?? undefined;
     expect(appointmentId).toBeTruthy();
 
-    page.once('dialog', (dialog) => dialog.accept());
-    await row.getByRole('button', { name: 'Hủy' }).click();
+    await row.getByText('Hủy lịch', { exact: true }).click();
+    await row.getByLabel('Lý do hủy (bắt buộc)').fill('Bệnh nhân đề nghị đổi ngày');
+    await row.getByRole('button', { name: 'Xác nhận hủy' }).click();
     await expect(row).toContainText('cancelled');
 
     await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
+    await expect(page).toHaveURL(/\/signin$/);
     await login(page, 'patient1@hospital.test');
     await page.getByRole('link', { name: /Lịch hẹn/ }).click();
     await expect(page.getByRole('row').filter({ hasText: description })).toContainText('cancelled');

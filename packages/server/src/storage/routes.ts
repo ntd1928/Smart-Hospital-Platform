@@ -95,7 +95,7 @@ async function verifyAndLoadBinary(req: Request, res: Response, method: 'GET' | 
   const projectId = originalUrl.searchParams.get('Project');
   // SHARDING: Drop support for URLs without Project: https://github.com/medplum/medplum/issues/10451
   const systemRepo = projectId ? await getProjectSystemRepo(projectId) : getShardSystemRepo(TODO_SHARD_ID);
-  const versionId = req.params.versionId;
+  const versionId = singularize(req.params.versionId);
   const binary = versionId
     ? await systemRepo.readVersion<Binary>('Binary', id, versionId)
     : await systemRepo.readResource<Binary>('Binary', id);

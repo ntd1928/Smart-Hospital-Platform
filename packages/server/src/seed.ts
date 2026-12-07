@@ -74,7 +74,9 @@ async function reconcileDefaultMedicationPolicies(systemRepo: SystemRepository):
 }
 
 async function reconcilePatientClinicalPolicy(systemRepo: SystemRepository, project: WithId<Project>): Promise<void> {
-  const patientPolicyRef = project.defaultAccessPolicies?.find((policy) => policy.profileType === 'Patient')?.accessPolicy;
+  const patientPolicyRef = project.defaultAccessPolicies?.find(
+    (policy) => policy.profileType === 'Patient'
+  )?.accessPolicy;
   const policyId = patientPolicyRef?.reference?.match(/^AccessPolicy\/([^/]+)$/)?.[1];
   if (!policyId) return;
   const policy = await systemRepo.readResource<AccessPolicy>('AccessPolicy', policyId);
@@ -82,7 +84,8 @@ async function reconcilePatientClinicalPolicy(systemRepo: SystemRepository, proj
     policy.name !== 'Default Patient Access Policy' ||
     policy.compartment?.reference !== '%patient' ||
     policy.meta?.project !== project.id
-  ) return;
+  )
+    return;
 
   const allowed: NonNullable<AccessPolicyResource['interaction']> = ['read', 'search'];
   const appointmentRule = policy.resource?.find((rule) => rule.resourceType === 'Appointment');
@@ -93,14 +96,14 @@ async function reconcilePatientClinicalPolicy(systemRepo: SystemRepository, proj
     !appointmentRule ||
     Boolean(
       appointmentInteraction &&
-        appointmentInteraction.length === allowed.length &&
-        allowed.every((value) => appointmentInteraction.includes(value))
+      appointmentInteraction.length === allowed.length &&
+      allowed.every((value) => appointmentInteraction.includes(value))
     );
   const administrationRestricted = Boolean(
     administrationRule?.criteria === 'MedicationAdministration?_compartment=%patient' &&
-      administrationInteraction &&
-      administrationInteraction.length === allowed.length &&
-      allowed.every((value) => administrationInteraction.includes(value))
+    administrationInteraction &&
+    administrationInteraction.length === allowed.length &&
+    allowed.every((value) => administrationInteraction.includes(value))
   );
   if (appointmentRestricted && administrationRestricted) return;
 
@@ -118,25 +121,37 @@ async function reconcilePatientClinicalPolicy(systemRepo: SystemRepository, proj
         }
         return rule;
       }),
-      ...(administrationRule ? [] : [
-        {
-          resourceType: 'MedicationAdministration' as const,
-          criteria: 'MedicationAdministration?_compartment=%patient',
-          interaction: allowed,
-        },
-      ]),
+      ...(administrationRule
+        ? []
+        : [
+            {
+              resourceType: 'MedicationAdministration' as const,
+              criteria: 'MedicationAdministration?_compartment=%patient',
+              interaction: allowed,
+            },
+          ]),
     ],
   });
   globalLogger.info('Reconciled default Patient clinical policy', { projectId: project.id });
 }
 
-async function reconcilePractitionerRestrictedWritePolicy(systemRepo: SystemRepository, project: WithId<Project>): Promise<void> {
-  const practitionerPolicyRef = project.defaultAccessPolicies?.find((policy) => policy.profileType === 'Practitioner')?.accessPolicy;
+async function reconcilePractitionerRestrictedWritePolicy(
+  systemRepo: SystemRepository,
+  project: WithId<Project>
+): Promise<void> {
+  const practitionerPolicyRef = project.defaultAccessPolicies?.find(
+    (policy) => policy.profileType === 'Practitioner'
+  )?.accessPolicy;
   const policyId = practitionerPolicyRef?.reference?.match(/^AccessPolicy\/([^/]+)$/)?.[1];
   if (!policyId) return;
   const policy = await systemRepo.readResource<AccessPolicy>('AccessPolicy', policyId);
   if (policy.name !== 'Default Practitioner Access Policy' || policy.meta?.project !== project.id) return;
-  const restrictedTypes = new Set(['MedicationAdministration', 'Organization', 'HealthcareService', 'PractitionerRole']);
+  const restrictedTypes = new Set([
+    'MedicationAdministration',
+    'Organization',
+    'HealthcareService',
+    'PractitionerRole',
+  ]);
   const resource = policy.resource?.filter((rule) => !restrictedTypes.has(rule.resourceType ?? ''));
   if (resource?.length === policy.resource?.length) return;
   await systemRepo.updateResource<AccessPolicy>({ ...policy, resource });

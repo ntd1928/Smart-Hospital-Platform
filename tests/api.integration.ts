@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import type { Appointment, Patient, Practitioner, ProjectMembership } from '@medplum/fhirtypes';
+import type {
+  Appointment,
+  Bundle,
+  Condition,
+  Encounter,
+  MedicationAdministration,
+  Parameters,
+  Patient,
+  Practitioner,
+  ProjectMembership,
+} from '@medplum/fhirtypes';
 import { fixture, signIn, request, password, baseUrl } from './helpers';
 
 const data = await fixture();
@@ -39,6 +49,7 @@ try {
       resourceType: 'Patient',
       name: [{ family: 'Integration', given: ['UniqueTest'] }],
       active: true,
+      generalPractitioner: [{ reference: `Practitioner/${doctor.getProfile()?.id}` }],
     });
     try {
       assert.equal((await doctor.readResource('Patient', created.id)).id, created.id);
@@ -140,25 +151,196 @@ try {
     const own = await patient.searchResources('Appointment');
     assert(own.length >= 1);
     assert(own.every((a) => a.participant.some((p) => p.actor?.reference === `Patient/${data.patients[0].id}`)));
-    assert((await doctor.searchResources('Appointment')).length >= 4);
+    const assignedPatients = new Set(
+      (
+        await admin.searchResources('Patient', {
+          'general-practitioner': `Practitioner/${doctor.getProfile()?.id}`,
+          _count: '1000',
+        })
+      ).map((item) => `Patient/${item.id}`)
+    );
+    const visibleToDoctor = await doctor.searchResources('Appointment');
+    assert(visibleToDoctor.length >= 2);
+    assert(visibleToDoctor.every((a) => a.participant.some((p) => assignedPatients.has(p.actor?.reference ?? ''))));
     const other = await patient2.searchResources('Appointment');
     assert(other.length >= 1);
     assert(other.every((a) => a.participant.some((p) => p.actor?.reference === `Patient/${data.patients[1].id}`)));
   });
   await check('future modules not exposed', async () => {
-    for (const resource of ['Encounter', 'Condition', 'Observation', 'Bot', '$ai'])
+    for (const resource of ['Bot', '$ai'])
       assert.equal((await request(`fhir/R4/${resource}`, admin.getAccessToken())).status, 404);
   });
+  await check('clinical operations store R4-valid audited records', async () => {
+    const doctorReference = `Practitioner/${doctor.getProfile()?.id}`;
+    const [assignedPatient] = await admin.searchResources('Patient', {
+      'general-practitioner': doctorReference,
+      _count: '1',
+    });
+    assert(assignedPatient, 'doctor1 must have an assigned Patient in the seed data');
+    const patientReference = { reference: `Patient/${assignedPatient.id}` };
+    const returned = <T>(result: Parameters): T =>
+      result.parameter?.find((item) => item.name === 'return')?.resource as T;
+    const auditNotes = (encounter: Encounter) =>
+      (encounter.extension ?? []).filter((item) => item.url === 'urn:smart-hospital:audit-note');
+
+    const encounter = returned<Encounter>(
+      await doctor.post('fhir/R4/Encounter/$record', {
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'patient', valueReference: patientReference },
+          { name: 'start', valueDateTime: new Date(Date.now() - 60_000).toISOString() },
+          { name: 'reason', valueString: 'Integration check visit' },
+          { name: 'noteType', valueCode: 'progress' },
+          { name: 'note', valueString: 'Initial integration note' },
+        ],
+      })
+    );
+    assert.equal(encounter.status, 'in-progress');
+    assert.equal(auditNotes(encounter).length, 1);
+    assert.equal(auditNotes(encounter)[0].valueAnnotation?.authorReference?.reference, doctorReference);
+    const noted = returned<Encounter>(
+      await doctor.post('fhir/R4/Encounter/$add-note', {
+        resourceType: 'Parameters',
+        parameter: [
+          { name: 'encounter', valueReference: { reference: `Encounter/${encounter.id}` } },
+          { name: 'type', valueCode: 'assessment' },
+          { name: 'text', valueString: 'Follow-up integration note' },
+        ],
+      })
+    );
+    assert.equal(auditNotes(noted).length, 2);
+
+    const condition = returned<Condition>(
+      await doctor.post('fhir/R4/Condition/$record', {
+        resourceType: 'Parameters',
+        parameter: [
+          {
+            name: 'resource',
+            resource: {
+              resourceType: 'Condition',
+              subject: patientReference,
+              encounter: { reference: `Encounter/${encounter.id}` },
+              code: { text: 'Integration check diagnosis' },
+            },
+          },
+        ],
+      })
+    );
+    assert.equal(condition.recorder?.reference, doctorReference);
+    assert.equal(condition.meta?.project, data.projectId);
+    assert.equal((await doctor.readResource('Condition', condition.id as string)).id, condition.id);
+    assert.equal((await doctor.readResource('Encounter', encounter.id as string)).id, encounter.id);
+
+    const unassigned = await signIn('doctor2@hospital.test', data.projectId);
+    try {
+      const response = await request('fhir/R4/Condition/$record', unassigned.getAccessToken(), 'POST', {
+        resourceType: 'Parameters',
+        parameter: [
+          {
+            name: 'resource',
+            resource: { resourceType: 'Condition', subject: patientReference, code: { text: 'Not allowed' } },
+          },
+        ],
+      });
+      assert.equal(response.status, 403);
+    } finally {
+      await unassigned.signOut().catch(() => unassigned.clear());
+    }
+
+    const administration = returned<MedicationAdministration>(
+      await doctor.post('fhir/R4/MedicationAdministration/$record', {
+        resourceType: 'Parameters',
+        parameter: [
+          {
+            name: 'resource',
+            resource: {
+              resourceType: 'MedicationAdministration',
+              status: 'not-done',
+              subject: patientReference,
+              effectiveDateTime: new Date(Date.now() - 60_000).toISOString(),
+              medicationCodeableConcept: { text: 'Integration check medication' },
+              statusReason: [{ text: 'Patient declined' }],
+            },
+          },
+        ],
+      })
+    );
+    assert.equal(administration.statusReason?.[0]?.text, 'Patient declined');
+  });
+  await check('transaction bundles are all-or-nothing', async () => {
+    const marker = `Atomic${Date.now()}`;
+    const response = await request('fhir/R4', admin.getAccessToken(), 'POST', {
+      resourceType: 'Bundle',
+      type: 'transaction',
+      entry: [
+        {
+          resource: { resourceType: 'Patient', name: [{ family: marker }] },
+          request: { method: 'POST', url: 'Patient' },
+        },
+        {
+          resource: { resourceType: 'Patient', gender: 'not-a-valid-gender' },
+          request: { method: 'POST', url: 'Patient' },
+        },
+      ],
+    });
+    assert(response.status >= 400, `expected rejection, got ${response.status}`);
+    assert.equal((await admin.searchResources('Patient', { name: marker })).length, 0);
+  });
+  await check('booking transaction marks the Slot busy', async () => {
+    const slotId = data.slots[data.slots.length - 1];
+    const slot = await admin.readResource('Slot', slotId);
+    assert.equal(slot.status, 'free');
+    const schedule = await admin.readResource('Schedule', slot.schedule.reference?.split('/')[1] as string);
+    const practitioner = schedule.actor?.find((actor) => actor.reference?.startsWith('Practitioner/'))?.reference;
+    const result = await admin.post<Bundle>('fhir/R4', {
+      resourceType: 'Bundle',
+      type: 'transaction',
+      entry: [
+        {
+          resource: { ...slot, status: 'busy' },
+          request: { method: 'PUT', url: `Slot/${slotId}`, ifMatch: `W/"${slot.meta?.versionId}"` },
+        },
+        {
+          resource: {
+            resourceType: 'Appointment',
+            status: 'booked',
+            start: slot.start,
+            end: slot.end,
+            slot: [{ reference: `Slot/${slotId}` }],
+            participant: [
+              { actor: { reference: `Patient/${data.patients[1].id}` }, status: 'accepted' },
+              { actor: { reference: practitioner }, status: 'accepted' },
+            ],
+          },
+          request: { method: 'POST', url: 'Appointment' },
+        },
+      ],
+    });
+    const appointmentId = result.entry
+      ?.map((entry) => entry.response?.location)
+      .find((location) => location?.startsWith('Appointment/'))
+      ?.split('/')[1];
+    try {
+      assert(appointmentId, 'transaction must create the Appointment');
+      assert.equal((await admin.readResource('Slot', slotId)).status, 'busy');
+    } finally {
+      if (appointmentId) await admin.deleteResource('Appointment', appointmentId);
+      const current = await admin.readResource('Slot', slotId);
+      if (current.status !== 'free') await admin.updateResource({ ...current, status: 'free' });
+    }
+  });
   await check('basic Appointment create update delete', async () => {
+    const start = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    start.setUTCMinutes(0, 0, 0);
     const created = await admin.createResource<Appointment>({
       resourceType: 'Appointment',
       status: 'booked',
-      start: '2026-10-24T01:00:00Z',
-      end: '2026-10-24T01:30:00Z',
-      participant: [{ actor: { reference: `Patient/${data.patients[0].id}` }, status: 'accepted' }],
+      start: start.toISOString(),
+      end: new Date(start.getTime() + 30 * 60 * 1000).toISOString(),
+      participant: [{ actor: { reference: `Patient/${data.patients[1].id}` }, status: 'accepted' }],
     });
     try {
-      assert.equal((await patient.readResource('Appointment', created.id)).status, 'booked');
+      assert.equal((await patient2.readResource('Appointment', created.id)).status, 'booked');
       await admin.updateResource({ ...created, status: 'cancelled' });
       assert.equal((await doctor.readResource('Appointment', created.id)).status, 'cancelled');
     } finally {

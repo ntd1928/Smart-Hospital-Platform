@@ -4,20 +4,38 @@ import {
   allOk,
   badRequest,
   conflict,
-  forbidden,
   isNotFound,
   normalizeOperationOutcome,
   OperationOutcomeError,
   parseSearchRequest,
 } from '@medplum/core';
+import type { WithId } from '@medplum/core';
 import type { FhirRequest, FhirResponse } from '@medplum/fhir-router';
-import type { Appointment, Bundle, Encounter, HealthcareService, Organization, Patient, Practitioner, PractitionerRole, Reference, Schedule, Slot } from '@medplum/fhirtypes';
+import type {
+  Appointment,
+  Bundle,
+  Encounter,
+  HealthcareService,
+  Organization,
+  Patient,
+  Practitioner,
+  PractitionerRole,
+  Reference,
+  Schedule,
+  Slot,
+} from '@medplum/fhirtypes';
 import { getAuthenticatedContext } from '../../context';
 import { DatabaseMode } from '../../database';
 import { findActiveAppointmentForSlot, findAppointmentConflict } from '../appointment-conflicts';
-import type { SystemRepository } from '../repo';
+import type { Repository } from '../repo';
 import { makeOperationDefinition } from './definitions';
-import { buildOutputParameters, makeOperationDefinitionParameter as param, parseInputParameters } from './utils/parameters';
+import { appendAuditNote } from './utils/audit-notes';
+import { forbiddenOutcome } from './utils/outcomes';
+import {
+  buildOutputParameters,
+  makeOperationDefinitionParameter as param,
+  parseInputParameters,
+} from './utils/parameters';
 
 const availableOperation = makeOperationDefinition(
   { scope: 'type', resource: 'Appointment' },
@@ -47,10 +65,7 @@ const cancelOperation = makeOperationDefinition(
   {
     name: 'appointment-cancel',
     code: 'cancel',
-    parameter: [
-      param('in', 'appointment', 'Reference', 1, '1'),
-      param('out', 'return', 'Appointment', 1, '1'),
-    ],
+    parameter: [param('in', 'appointment', 'Reference', 1, '1'), param('out', 'return', 'Appointment', 1, '1')],
   }
 );
 
@@ -112,10 +127,7 @@ const startEncounterOperation = makeOperationDefinition(
   {
     name: 'appointment-start-encounter',
     code: 'start-encounter',
-    parameter: [
-      param('in', 'appointment', 'Reference', 1, '1'),
-      param('out', 'return', 'Encounter', 1, '1'),
-    ],
+    parameter: [param('in', 'appointment', 'Reference', 1, '1'), param('out', 'return', 'Encounter', 1, '1')],
   }
 );
 
@@ -203,20 +215,37 @@ interface OfferWaitlistParameters {
 const WAITLIST_PREFERENCE_URL = 'urn:smart-hospital:waitlist-preference';
 
 function dateInTimeZone(value: Date, timezone: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(value);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(value);
   const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   return `${fields.year}-${fields.month}-${fields.day}`;
 }
 
-function getWaitlistPreference(startDate?: string, endDate?: string, timezone?: string): NonNullable<Appointment['extension']>[number] | undefined {
+function getWaitlistPreference(
+  startDate?: string,
+  endDate?: string,
+  timezone?: string
+): NonNullable<Appointment['extension']>[number] | undefined {
   if (!startDate && !endDate) return undefined;
-  if (!startDate || !endDate || !timezone || timezone.length > 100) throw new OperationOutcomeError(badRequest('Both preferred dates and a valid local timezone are required.'));
+  if (!startDate || !endDate || !timezone || timezone.length > 100)
+    throw new OperationOutcomeError(badRequest('Both preferred dates and a valid local timezone are required.'));
   const startTime = Date.parse(`${startDate}T00:00:00.000Z`);
   const endTime = Date.parse(`${endDate}T00:00:00.000Z`);
-  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || new Date(startTime).toISOString().slice(0, 10) !== startDate ||
-      new Date(endTime).toISOString().slice(0, 10) !== endDate || endTime < startTime ||
-      endTime - startTime > 366 * 24 * 60 * 60 * 1000) {
-    throw new OperationOutcomeError(badRequest('Preferred dates must be a valid upcoming range no longer than one year.'));
+  if (
+    !Number.isFinite(startTime) ||
+    !Number.isFinite(endTime) ||
+    new Date(startTime).toISOString().slice(0, 10) !== startDate ||
+    new Date(endTime).toISOString().slice(0, 10) !== endDate ||
+    endTime < startTime ||
+    endTime - startTime > 366 * 24 * 60 * 60 * 1000
+  ) {
+    throw new OperationOutcomeError(
+      badRequest('Preferred dates must be a valid upcoming range no longer than one year.')
+    );
   }
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format();
@@ -224,7 +253,9 @@ function getWaitlistPreference(startDate?: string, endDate?: string, timezone?: 
     throw new OperationOutcomeError(badRequest('A valid IANA timezone is required for preferred dates.'));
   }
   if (endDate < dateInTimeZone(new Date(), timezone)) {
-    throw new OperationOutcomeError(badRequest('The preferred date range must include today or a future date in the selected timezone.'));
+    throw new OperationOutcomeError(
+      badRequest('The preferred date range must include today or a future date in the selected timezone.')
+    );
   }
   return {
     url: WAITLIST_PREFERENCE_URL,
@@ -267,36 +298,58 @@ export async function appointmentWaitlistHandler(req: FhirRequest): Promise<Fhir
       await txRepo.executeRawSql(
         'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
         [`${ctx.project.id}:Appointment:waitlist:${patientId}:${serviceId}`],
-        { resourceTypes: 'Appointment', operation: 'write', mode: DatabaseMode.WRITER, source: 'appointment.waitlistLock' }
+        {
+          resourceTypes: 'Appointment',
+          operation: 'write',
+          mode: DatabaseMode.WRITER,
+          source: 'appointment.waitlistLock',
+        }
       );
       const patient = await txRepo.readResource<Patient>('Patient', patientId);
-      if (patient.active === false) throw new OperationOutcomeError(forbidden('Inactive Patients cannot join a waitlist.'));
+      if (patient.active === false)
+        throw new OperationOutcomeError(forbiddenOutcome('Inactive Patients cannot join a waitlist.'));
       const service = await txRepo.readResource<HealthcareService>('HealthcareService', serviceId);
-      if (service.meta?.project !== ctx.project.id || service.active === false || !(await hasActiveProviderForService(txRepo, service, ctx.project.id))) {
+      if (
+        service.meta?.project !== ctx.project.id ||
+        service.active === false ||
+        !(await hasActiveProviderForService(txRepo, service, ctx.project.id))
+      ) {
         throw new OperationOutcomeError(conflict('The selected HealthcareService is not accepting waitlist requests.'));
       }
-      const existing = await txRepo.search<Appointment>(parseSearchRequest<Appointment>(
-        `Appointment?actor=Patient/${encodeURIComponent(patientId)}&status=waitlist&_count=100`
-      ));
-      const duplicate = (existing.entry ?? []).map((entry) => entry.resource).find((resource) =>
-        resource?.meta?.project === ctx.project.id &&
-        resource.participant?.some((participant) => participant.actor?.reference === `HealthcareService/${serviceId}`)
+      const existing = await txRepo.search<Appointment>(
+        parseSearchRequest<Appointment>(
+          `Appointment?actor=Patient/${encodeURIComponent(patientId)}&status=waitlist&_count=100`
+        )
       );
+      const duplicate = (existing.entry ?? [])
+        .map((entry) => entry.resource)
+        .find(
+          (resource) =>
+            resource?.meta?.project === ctx.project.id &&
+            resource.participant?.some(
+              (participant) => participant.actor?.reference === `HealthcareService/${serviceId}`
+            )
+        );
       if (duplicate) {
         const updated = {
           ...duplicate,
           description: description || undefined,
-          extension: [
-            ...(duplicate.extension ?? []).filter((extension) => extension.url !== WAITLIST_PREFERENCE_URL),
-            ...(preference ? [preference] : []),
-          ],
-          note: [...(duplicate.note ?? []), {
-            time: new Date().toISOString(),
-            authorReference: { reference: `Patient/${patientId}` },
-            text: 'Bệnh nhân đã cập nhật khoảng ngày mong muốn cho danh sách chờ.',
-          }],
+          extension: appendAuditNote(
+            [
+              ...(duplicate.extension ?? []).filter((extension) => extension.url !== WAITLIST_PREFERENCE_URL),
+              ...(preference ? [preference] : []),
+            ],
+            {
+              time: new Date().toISOString(),
+              authorReference: { reference: `Patient/${patientId}` },
+              text: 'Bệnh nhân đã cập nhật khoảng ngày mong muốn cho danh sách chờ.',
+            }
+          ),
         };
-        return txRepo.updateResource(updated, duplicate.meta?.versionId ? { ifMatch: duplicate.meta.versionId } : undefined);
+        return txRepo.updateResource(
+          updated,
+          duplicate.meta?.versionId ? { ifMatch: duplicate.meta.versionId } : undefined
+        );
       }
       const serviceType = service.type?.length ? service.type : [{ text: service.name }];
       return txRepo.createResource<Appointment>({
@@ -312,7 +365,17 @@ export async function appointmentWaitlistHandler(req: FhirRequest): Promise<Fhir
         ],
       });
     },
-    { resourceTypes: ['Appointment', 'HealthcareService', 'PractitionerRole', 'Practitioner', 'Organization', 'Patient'], source: 'appointment.waitlist' }
+    {
+      resourceTypes: [
+        'Appointment',
+        'HealthcareService',
+        'PractitionerRole',
+        'Practitioner',
+        'Organization',
+        'Patient',
+      ],
+      source: 'appointment.waitlist',
+    }
   );
   return [allOk, buildOutputParameters(waitlistOperation, { return: appointment })];
 }
@@ -321,38 +384,63 @@ export async function appointmentWaitlistHandler(req: FhirRequest): Promise<Fhir
 export async function appointmentOfferWaitlistHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
   const staffPractitionerId = /^Practitioner\/([^/]+)$/.exec(ctx.profile.reference ?? '')?.[1];
-  if (!staffPractitionerId) throw new OperationOutcomeError(forbidden('Only authenticated Practitioner staff may assign waitlist appointments.'));
+  if (!staffPractitionerId)
+    throw new OperationOutcomeError(
+      forbiddenOutcome('Only authenticated Practitioner staff may assign waitlist appointments.')
+    );
   const params = parseInputParameters<OfferWaitlistParameters>(offerWaitlistOperation, req);
   const appointmentId = /^Appointment\/([^/]+)$/.exec(params.appointment.reference ?? '')?.[1];
   const slotId = /^Slot\/([^/]+)$/.exec(params.slot.reference ?? '')?.[1];
   if (!appointmentId || !slotId) return [badRequest('Appointment and Slot references are required.')];
   const staffPractitioner = await ctx.systemRepo.readResource<Practitioner>('Practitioner', staffPractitionerId);
-  if (staffPractitioner.active === false) throw new OperationOutcomeError(forbidden('Inactive Practitioners cannot assign appointments.'));
+  if (staffPractitioner.active === false)
+    throw new OperationOutcomeError(forbiddenOutcome('Inactive Practitioners cannot assign appointments.'));
 
   const appointment = await ctx.repo.ensureInTransaction(
     async (txRepo) => {
       const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
-      if (current.meta?.project !== ctx.project.id) throw new OperationOutcomeError(forbidden('Waitlist Appointment belongs to another project.'));
-      if (current.status !== 'waitlist') throw new OperationOutcomeError(conflict('The Appointment is no longer waiting.'));
-      const patientParticipant = current.participant?.find((participant) => participant.actor?.reference?.startsWith('Patient/'));
-      const serviceId = current.participant?.map((participant) => getHealthcareServiceId(participant.actor)).find(Boolean);
-      if (!patientParticipant?.actor || !serviceId) throw new OperationOutcomeError(badRequest('Waitlist Appointment must reference a Patient and HealthcareService.'));
+      if (current.meta?.project !== ctx.project.id)
+        throw new OperationOutcomeError(forbiddenOutcome('Waitlist Appointment belongs to another project.'));
+      if (current.status !== 'waitlist')
+        throw new OperationOutcomeError(conflict('The Appointment is no longer waiting.'));
+      const patientParticipant = current.participant?.find((participant) =>
+        participant.actor?.reference?.startsWith('Patient/')
+      );
+      const serviceId = current.participant
+        ?.map((participant) => getHealthcareServiceId(participant.actor))
+        .find(Boolean);
+      if (!patientParticipant?.actor || !serviceId)
+        throw new OperationOutcomeError(
+          badRequest('Waitlist Appointment must reference a Patient and HealthcareService.')
+        );
       const slot = await txRepo.readResource<Slot>('Slot', slotId);
-      if (slot.meta?.project !== ctx.project.id || slot.status !== 'free' || !isFutureInterval(slot)) throw new OperationOutcomeError(conflict('The selected Slot is no longer available.'));
-      if (!slotMatchesWaitlistPreference(current, slot)) throw new OperationOutcomeError(conflict('The selected Slot is outside the Patient\'s preferred date range.'));
+      if (slot.meta?.project !== ctx.project.id || slot.status !== 'free' || !isFutureInterval(slot))
+        throw new OperationOutcomeError(conflict('The selected Slot is no longer available.'));
+      if (!slotMatchesWaitlistPreference(current, slot))
+        throw new OperationOutcomeError(conflict("The selected Slot is outside the Patient's preferred date range."));
       const scheduleId = /^Schedule\/([^/]+)$/.exec(slot.schedule?.reference ?? '')?.[1];
       if (!scheduleId) throw new OperationOutcomeError(badRequest('The Slot is not attached to a valid Schedule.'));
       const schedule = await txRepo.readResource<Schedule>('Schedule', scheduleId);
-      if (schedule.meta?.project !== ctx.project.id || schedule.active === false) throw new OperationOutcomeError(conflict('The Schedule is no longer active.'));
-      const practitionerRefs = schedule.actor?.map((actor) => actor.reference)
+      if (schedule.meta?.project !== ctx.project.id || schedule.active === false)
+        throw new OperationOutcomeError(conflict('The Schedule is no longer active.'));
+      const practitionerRefs = schedule.actor
+        ?.map((actor) => actor.reference)
         .filter((reference): reference is string => /^Practitioner\/[^/]+$/.test(reference ?? ''));
-      if (practitionerRefs?.length !== 1) throw new OperationOutcomeError(badRequest('The Schedule must have exactly one Practitioner.'));
+      if (practitionerRefs?.length !== 1)
+        throw new OperationOutcomeError(badRequest('The Schedule must have exactly one Practitioner.'));
       const practitionerId = practitionerRefs[0].slice('Practitioner/'.length);
       const practitioner = await txRepo.readResource<Practitioner>('Practitioner', practitionerId);
-      if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false || !(await isAssignedToService(txRepo, practitionerId, serviceId, ctx.project.id))) {
-        throw new OperationOutcomeError(conflict('The selected Practitioner is not available for this HealthcareService.'));
+      if (
+        practitioner.meta?.project !== ctx.project.id ||
+        practitioner.active === false ||
+        !(await isAssignedToService(txRepo, practitionerId, serviceId, ctx.project.id))
+      ) {
+        throw new OperationOutcomeError(
+          conflict('The selected Practitioner is not available for this HealthcareService.')
+        );
       }
-      if (await findActiveAppointmentForSlot(txRepo, slotId)) throw new OperationOutcomeError(conflict('The Slot is already assigned.'));
+      if (await findActiveAppointmentForSlot(txRepo, slotId))
+        throw new OperationOutcomeError(conflict('The Slot is already assigned.'));
       const updated: Appointment = {
         ...current,
         status: 'booked',
@@ -361,21 +449,38 @@ export async function appointmentOfferWaitlistHandler(req: FhirRequest): Promise
         slot: [{ reference: `Slot/${slotId}` }],
         participant: [
           { ...patientParticipant, status: 'accepted' },
-          ...(current.participant ?? []).filter((participant) => getHealthcareServiceId(participant.actor) === serviceId),
+          ...(current.participant ?? []).filter(
+            (participant) => getHealthcareServiceId(participant.actor) === serviceId
+          ),
           { actor: { reference: `Practitioner/${practitionerId}` }, status: 'accepted' },
         ],
-        note: [...(current.note ?? []), {
+        extension: appendAuditNote(current.extension, {
           time: new Date().toISOString(),
           authorReference: { reference: `Practitioner/${staffPractitionerId}` },
           text: 'Yêu cầu chờ đã được ghép với khung giờ trống.',
-        }],
+        }),
       };
       const conflictAppointment = await findAppointmentConflict(txRepo, updated, current.id);
-      if (conflictAppointment) throw new OperationOutcomeError(conflict('The Practitioner has an overlapping Appointment.'));
+      if (conflictAppointment)
+        throw new OperationOutcomeError(conflict('The Practitioner has an overlapping Appointment.'));
       await txRepo.updateResource({ ...slot, status: 'busy' });
-      return txRepo.updateResource<Appointment>(updated, current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined);
+      return txRepo.updateResource<Appointment>(
+        updated,
+        current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
+      );
     },
-    { resourceTypes: ['Appointment', 'Slot', 'Schedule', 'Practitioner', 'PractitionerRole', 'HealthcareService', 'Organization'], source: 'appointment.offerWaitlist' }
+    {
+      resourceTypes: [
+        'Appointment',
+        'Slot',
+        'Schedule',
+        'Practitioner',
+        'PractitionerRole',
+        'HealthcareService',
+        'Organization',
+      ],
+      source: 'appointment.offerWaitlist',
+    }
   );
   return [allOk, buildOutputParameters(offerWaitlistOperation, { return: appointment })];
 }
@@ -384,14 +489,18 @@ export async function appointmentOfferWaitlistHandler(req: FhirRequest): Promise
 export async function appointmentCheckInHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
   const practitionerId = /^Practitioner\/([^/]+)$/.exec(ctx.profile.reference ?? '')?.[1];
-  if (!practitionerId) throw new OperationOutcomeError(forbidden('Only authenticated Practitioner staff may check in appointments.'));
+  if (!practitionerId)
+    throw new OperationOutcomeError(
+      forbiddenOutcome('Only authenticated Practitioner staff may check in appointments.')
+    );
   const params = parseInputParameters<CheckInParameters>(checkInOperation, req);
   const appointmentId = /^Appointment\/([^/]+)$/.exec(params.appointment.reference ?? '')?.[1];
   if (!appointmentId) return [badRequest('An Appointment reference is required.')];
   const note = params.note?.trim();
   if (note && note.length > 500) return [badRequest('Check-in note must be 500 characters or fewer.')];
   const practitioner = await ctx.systemRepo.readResource<Practitioner>('Practitioner', practitionerId);
-  if (practitioner.active === false) throw new OperationOutcomeError(forbidden('Inactive Practitioners cannot check in appointments.'));
+  if (practitioner.active === false)
+    throw new OperationOutcomeError(forbiddenOutcome('Inactive Practitioners cannot check in appointments.'));
 
   const appointment = await ctx.repo.ensureInTransaction(
     async (txRepo) => {
@@ -403,19 +512,30 @@ export async function appointmentCheckInHandler(req: FhirRequest): Promise<FhirR
       const start = current.start ? new Date(current.start).getTime() : Number.NaN;
       const end = current.end ? new Date(current.end).getTime() : start + 60 * 60 * 1000;
       const now = Date.now();
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || now < start - 4 * 60 * 60 * 1000 || now > end) {
-        throw new OperationOutcomeError(conflict('Check-in is available from four hours before the appointment until it ends.'));
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        end <= start ||
+        now < start - 4 * 60 * 60 * 1000 ||
+        now > end
+      ) {
+        throw new OperationOutcomeError(
+          conflict('Check-in is available from four hours before the appointment until it ends.')
+        );
       }
       const checkInNote = {
         time: new Date(now).toISOString(),
         authorReference: { reference: `Practitioner/${practitionerId}` },
         text: `Bệnh nhân đã đến${note ? `: ${note}` : '.'}`,
       };
-      return txRepo.updateResource<Appointment>({
-        ...current,
-        status: 'arrived',
-        note: [...(current.note ?? []), checkInNote],
-      }, current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined);
+      return txRepo.updateResource<Appointment>(
+        {
+          ...current,
+          status: 'arrived',
+          extension: appendAuditNote(current.extension, checkInNote),
+        },
+        current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
+      );
     },
     { resourceTypes: ['Appointment', 'Practitioner'], source: 'appointment.checkIn' }
   );
@@ -427,51 +547,73 @@ export async function appointmentRecordOutcomeHandler(req: FhirRequest): Promise
   const ctx = getAuthenticatedContext();
   const practitionerId = /^Practitioner\/([^/]+)$/.exec(ctx.profile.reference ?? '')?.[1];
   if (!ctx.membership.admin && !practitionerId) {
-    throw new OperationOutcomeError(forbidden('Only authenticated staff may record an Appointment outcome.'));
+    throw new OperationOutcomeError(forbiddenOutcome('Only authenticated staff may record an Appointment outcome.'));
   }
   const params = parseInputParameters<OutcomeParameters>(outcomeOperation, req);
   const appointmentId = /^Appointment\/([^/]+)$/.exec(params.appointment.reference ?? '')?.[1];
   const reason = params.reason.trim();
   if (!appointmentId) return [badRequest('An Appointment reference is required.')];
-  if (params.status !== 'fulfilled' && params.status !== 'noshow') return [badRequest('Outcome must be fulfilled or noshow.')];
-  if (!reason || reason.length > 500) return [badRequest('Outcome reason is required and must be 500 characters or fewer.')];
+  if (params.status !== 'fulfilled' && params.status !== 'noshow')
+    return [badRequest('Outcome must be fulfilled or noshow.')];
+  if (!reason || reason.length > 500)
+    return [badRequest('Outcome reason is required and must be 500 characters or fewer.')];
 
-  const appointment = await ctx.repo.ensureInTransaction(async (txRepo) => {
-    await txRepo.executeRawSql(
-      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-      [`${ctx.project.id}:Appointment:outcome:${appointmentId}`],
-      { resourceTypes: ['Appointment'], operation: 'write', mode: DatabaseMode.WRITER, source: 'appointment.recordOutcomeLock' }
-    );
-    const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
-    if (current.meta?.project !== ctx.project.id) throw new OperationOutcomeError(forbidden('Appointment belongs to another project.'));
-    if (!['proposed', 'pending', 'booked', 'arrived', 'checked-in', 'waitlist'].includes(current.status ?? '')) {
-      throw new OperationOutcomeError(conflict('This Appointment already has a terminal outcome.'));
-    }
-    const startsAt = current.start ? new Date(current.start).getTime() : Number.NaN;
-    const endsAt = current.end ? new Date(current.end).getTime() : Number.NaN;
-    if (!Number.isFinite(startsAt) || startsAt > Date.now()) {
-      throw new OperationOutcomeError(conflict('Appointment outcome can only be recorded after its start time.'));
-    }
-    if (params.status === 'noshow' && (!Number.isFinite(endsAt) || endsAt > Date.now())) {
-      throw new OperationOutcomeError(conflict('No-show can only be recorded after the Appointment has ended.'));
-    }
-    if (practitionerId && !ctx.membership.admin) {
-      const practitioner = await txRepo.readResource<Practitioner>('Practitioner', practitionerId);
-      if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false) {
-        throw new OperationOutcomeError(forbidden('Inactive or out-of-project Practitioners cannot record outcomes.'));
+  const appointment = await ctx.repo.ensureInTransaction(
+    async (txRepo) => {
+      await txRepo.executeRawSql(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`${ctx.project.id}:Appointment:outcome:${appointmentId}`],
+        {
+          resourceTypes: ['Appointment'],
+          operation: 'write',
+          mode: DatabaseMode.WRITER,
+          source: 'appointment.recordOutcomeLock',
+        }
+      );
+      const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      if (current.meta?.project !== ctx.project.id)
+        throw new OperationOutcomeError(forbiddenOutcome('Appointment belongs to another project.'));
+      if (!['proposed', 'pending', 'booked', 'arrived', 'checked-in', 'waitlist'].includes(current.status ?? '')) {
+        throw new OperationOutcomeError(conflict('This Appointment already has a terminal outcome.'));
       }
-      if (!(current.participant ?? []).some((participant) => participant.actor?.reference === `Practitioner/${practitionerId}`)) {
-        throw new OperationOutcomeError(forbidden('Only the Practitioner assigned to this Appointment may record its outcome.'));
+      const startsAt = current.start ? new Date(current.start).getTime() : Number.NaN;
+      const endsAt = current.end ? new Date(current.end).getTime() : Number.NaN;
+      if (!Number.isFinite(startsAt) || startsAt > Date.now()) {
+        throw new OperationOutcomeError(conflict('Appointment outcome can only be recorded after its start time.'));
       }
-    }
-    const at = new Date().toISOString();
-    const actor = practitionerId ? `Practitioner/${practitionerId}` : 'Project Admin';
-    return txRepo.updateResource<Appointment>({
-      ...current,
-      status: params.status,
-      comment: [current.comment, `[${at} · ${actor}] ${params.status}: ${reason}`].filter(Boolean).join('\n'),
-    }, current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined);
-  }, { resourceTypes: ['Appointment', 'Practitioner'], source: 'appointment.recordOutcome' });
+      if (params.status === 'noshow' && (!Number.isFinite(endsAt) || endsAt > Date.now())) {
+        throw new OperationOutcomeError(conflict('No-show can only be recorded after the Appointment has ended.'));
+      }
+      if (practitionerId && !ctx.membership.admin) {
+        const practitioner = await txRepo.readResource<Practitioner>('Practitioner', practitionerId);
+        if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false) {
+          throw new OperationOutcomeError(
+            forbiddenOutcome('Inactive or out-of-project Practitioners cannot record outcomes.')
+          );
+        }
+        if (
+          !(current.participant ?? []).some(
+            (participant) => participant.actor?.reference === `Practitioner/${practitionerId}`
+          )
+        ) {
+          throw new OperationOutcomeError(
+            forbiddenOutcome('Only the Practitioner assigned to this Appointment may record its outcome.')
+          );
+        }
+      }
+      const at = new Date().toISOString();
+      const actor = practitionerId ? `Practitioner/${practitionerId}` : 'Project Admin';
+      return txRepo.updateResource<Appointment>(
+        {
+          ...current,
+          status: params.status,
+          comment: [current.comment, `[${at} · ${actor}] ${params.status}: ${reason}`].filter(Boolean).join('\n'),
+        },
+        current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
+      );
+    },
+    { resourceTypes: ['Appointment', 'Practitioner'], source: 'appointment.recordOutcome' }
+  );
   return [allOk, buildOutputParameters(outcomeOperation, { return: appointment })];
 }
 
@@ -479,45 +621,72 @@ export async function appointmentRecordOutcomeHandler(req: FhirRequest): Promise
 export async function appointmentStartEncounterHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
   const practitionerId = /^Practitioner\/([^/]+)$/.exec(ctx.profile.reference ?? '')?.[1];
-  if (!practitionerId) throw new OperationOutcomeError(forbidden('Only authenticated Practitioner staff may start an Encounter.'));
+  if (!practitionerId)
+    throw new OperationOutcomeError(forbiddenOutcome('Only authenticated Practitioner staff may start an Encounter.'));
   const params = parseInputParameters<StartEncounterParameters>(startEncounterOperation, req);
   const appointmentId = /^Appointment\/([^/]+)$/.exec(params.appointment.reference ?? '')?.[1];
   if (!appointmentId) return [badRequest('An Appointment reference is required.')];
 
-  const encounter = await ctx.repo.ensureInTransaction(
+  const encounter = await ctx.systemRepo.ensureInTransaction(
     async (txRepo) => {
       await txRepo.executeRawSql(
         'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
         [`${ctx.project.id}:Encounter:write:Appointment:${appointmentId}`],
-        { resourceTypes: ['Appointment', 'Encounter'], operation: 'write', mode: DatabaseMode.WRITER, source: 'appointment.startEncounterLock' }
+        {
+          resourceTypes: ['Appointment', 'Encounter'],
+          operation: 'write',
+          mode: DatabaseMode.WRITER,
+          source: 'appointment.startEncounterLock',
+        }
       );
       const appointment = await txRepo.readResource<Appointment>('Appointment', appointmentId);
-      if (appointment.meta?.project !== ctx.project.id) throw new OperationOutcomeError(forbidden('Appointment belongs to another project.'));
+      if (appointment.meta?.project !== ctx.project.id)
+        throw new OperationOutcomeError(forbiddenOutcome('Appointment belongs to another project.'));
       if (!['arrived', 'fulfilled'].includes(appointment.status ?? '')) {
         throw new OperationOutcomeError(conflict('Check in the Patient before starting an Encounter.'));
       }
-      const patientReferences = [...new Set((appointment.participant ?? [])
-        .map((participant) => participant.actor?.reference)
-        .filter((reference): reference is string => /^Patient\/[^/]+$/.test(reference ?? '')))];
-      if (patientReferences.length !== 1) throw new OperationOutcomeError(badRequest('Appointment must reference exactly one Patient.'));
+      const patientReferences = [
+        ...new Set(
+          (appointment.participant ?? [])
+            .map((participant) => participant.actor?.reference)
+            .filter((reference): reference is string => /^Patient\/[^/]+$/.test(reference ?? ''))
+        ),
+      ];
+      if (patientReferences.length !== 1)
+        throw new OperationOutcomeError(badRequest('Appointment must reference exactly one Patient.'));
       const patient = await txRepo.readResource<Patient>('Patient', patientReferences[0].slice('Patient/'.length));
-      if (patient.meta?.project !== ctx.project.id) throw new OperationOutcomeError(forbidden('Patient belongs to another project.'));
+      if (patient.meta?.project !== ctx.project.id)
+        throw new OperationOutcomeError(forbiddenOutcome('Patient belongs to another project.'));
       const staff = await txRepo.readResource<Practitioner>('Practitioner', practitionerId);
       if (staff.meta?.project !== ctx.project.id || staff.active === false) {
-        throw new OperationOutcomeError(forbidden('Inactive or out-of-project Practitioners cannot start an Encounter.'));
+        throw new OperationOutcomeError(
+          forbiddenOutcome('Inactive or out-of-project Practitioners cannot start an Encounter.')
+        );
       }
-      if (!ctx.membership.admin && !(appointment.participant ?? []).some((participant) => participant.actor?.reference === `Practitioner/${practitionerId}`)) {
-        throw new OperationOutcomeError(forbidden('Only the Practitioner assigned to this Appointment may start its Encounter.'));
+      if (
+        !ctx.membership.admin &&
+        !(appointment.participant ?? []).some(
+          (participant) => participant.actor?.reference === `Practitioner/${practitionerId}`
+        )
+      ) {
+        throw new OperationOutcomeError(
+          forbiddenOutcome('Only the Practitioner assigned to this Appointment may start its Encounter.')
+        );
       }
 
-      const linked = await txRepo.search<Encounter>(parseSearchRequest<Encounter>(
-        `Encounter?appointment=Appointment/${encodeURIComponent(appointmentId)}&_count=100`
-      ));
-      const existing = (linked.entry ?? []).map((entry) => entry.resource).find((resource) =>
-        resource?.meta?.project === ctx.project.id &&
-        resource.status !== 'cancelled' &&
-        resource.status !== 'entered-in-error'
+      const linked = await txRepo.search<Encounter>(
+        parseSearchRequest<Encounter>(
+          `Encounter?appointment=Appointment/${encodeURIComponent(appointmentId)}&_count=100`
+        )
       );
+      const existing = (linked.entry ?? [])
+        .map((entry) => entry.resource)
+        .find(
+          (resource) =>
+            resource?.meta?.project === ctx.project.id &&
+            resource.status !== 'cancelled' &&
+            resource.status !== 'entered-in-error'
+        );
       if (existing) return existing as Encounter;
 
       const now = new Date().toISOString();
@@ -530,7 +699,17 @@ export async function appointmentStartEncounterHandler(req: FhirRequest): Promis
         appointment: [{ reference: `Appointment/${appointmentId}` }],
         participant: [{ individual: { reference: `Practitioner/${practitionerId}` } }],
         period: { start: now },
-        reasonCode: [{ text: appointment.description?.trim() || appointment.serviceType?.map((item) => item.text ?? item.coding?.[0]?.display).filter(Boolean).join(', ') || 'Khám theo lịch hẹn' }],
+        reasonCode: [
+          {
+            text:
+              appointment.description?.trim() ||
+              appointment.serviceType
+                ?.map((item) => item.text ?? item.coding?.[0]?.display)
+                .filter(Boolean)
+                .join(', ') ||
+              'Khám theo lịch hẹn',
+          },
+        ],
       });
     },
     { resourceTypes: ['Appointment', 'Encounter', 'Patient', 'Practitioner'], source: 'appointment.startEncounter' }
@@ -552,7 +731,10 @@ export async function appointmentAvailableHandler(req: FhirRequest): Promise<Fhi
   const matches = await ctx.systemRepo.search<Slot>(search);
   const slots = (matches.entry ?? [])
     .map((entry) => entry.resource)
-    .filter((resource): resource is Slot => resource?.resourceType === 'Slot' && resource.meta?.project === ctx.project.id);
+    .filter(
+      (resource): resource is WithId<Slot> =>
+        resource?.resourceType === 'Slot' && resource.meta?.project === ctx.project.id
+    );
   const schedules = new Map<string, Schedule>();
   const practitioners = new Map<string, Practitioner>();
   const entries: NonNullable<Bundle['entry']> = [];
@@ -562,8 +744,10 @@ export async function appointmentAvailableHandler(req: FhirRequest): Promise<Fhi
   const publicServiceIds = new Set<string>();
   const roles: PractitionerRole[] = [];
   await ctx.systemRepo.processAllResources<PractitionerRole>(
-    { resourceType: 'PractitionerRole', active: 'true' },
-    async (role) => { roles.push(role); }
+    parseSearchRequest<PractitionerRole>('PractitionerRole', { active: 'true' }),
+    async (role) => {
+      roles.push(role);
+    }
   );
   for (const role of roles) {
     if (role.meta?.project !== ctx.project.id) continue;
@@ -575,11 +759,14 @@ export async function appointmentAvailableHandler(req: FhirRequest): Promise<Fhi
     for (const reference of role.healthcareService ?? []) {
       const serviceId = getHealthcareServiceId(reference);
       if (serviceId && !serviceById.has(serviceId)) {
-        const service = await ctx.systemRepo.readResource<HealthcareService>('HealthcareService', serviceId).catch((error) => {
-          if (isNotFound(normalizeOperationOutcome(error))) return undefined;
-          throw error;
-        });
-        if (service && service.active !== false && service.meta?.project === ctx.project.id) serviceById.set(serviceId, service);
+        const service = await ctx.systemRepo
+          .readResource<HealthcareService>('HealthcareService', serviceId)
+          .catch((error) => {
+            if (isNotFound(normalizeOperationOutcome(error))) return undefined;
+            throw error;
+          });
+        if (service && service.active !== false && service.meta?.project === ctx.project.id)
+          serviceById.set(serviceId, service);
       }
     }
   }
@@ -591,19 +778,23 @@ export async function appointmentAvailableHandler(req: FhirRequest): Promise<Fhi
       throw error;
     });
     if (!department || department.active === false || department.meta?.project !== ctx.project.id) continue;
-    const assignedRoles = roles.filter((role) =>
-      role.organization?.reference === service.providedBy?.reference &&
-      role.healthcareService?.some((reference) => getHealthcareServiceId(reference) === serviceId)
+    const assignedRoles = roles.filter(
+      (role) =>
+        role.organization?.reference === service.providedBy?.reference &&
+        role.healthcareService?.some((reference) => getHealthcareServiceId(reference) === serviceId)
     );
     let hasActiveProvider = false;
     for (const role of assignedRoles) {
       const practitionerId = /^Practitioner\/([^/]+)$/.exec(role.practitioner?.reference ?? '')?.[1];
       if (!practitionerId) continue;
-      const practitioner = await ctx.systemRepo.readResource<Practitioner>('Practitioner', practitionerId).catch((error) => {
-        if (isNotFound(normalizeOperationOutcome(error))) return undefined;
-        throw error;
-      });
-      if (practitioner && practitioner.active !== false && practitioner.meta?.project === ctx.project.id) hasActiveProvider = true;
+      const practitioner = await ctx.systemRepo
+        .readResource<Practitioner>('Practitioner', practitionerId)
+        .catch((error) => {
+          if (isNotFound(normalizeOperationOutcome(error))) return undefined;
+          throw error;
+        });
+      if (practitioner && practitioner.active !== false && practitioner.meta?.project === ctx.project.id)
+        hasActiveProvider = true;
     }
     if (hasActiveProvider) {
       publicServiceIds.add(serviceId);
@@ -642,11 +833,19 @@ export async function appointmentAvailableHandler(req: FhirRequest): Promise<Fhi
     if (practitioner.active === false) continue;
     const serviceRoles = roleByPractitioner.get(practitionerId) ?? [];
     const assignedServiceIds = new Set(
-      serviceRoles.flatMap((role) => (role.healthcareService ?? [])
-        .map(getHealthcareServiceId)
-        .filter((id): id is string => id !== undefined && publicServiceIds.has(id) && serviceById.get(id)?.providedBy?.reference === role.organization?.reference))
+      serviceRoles.flatMap((role) =>
+        (role.healthcareService ?? [])
+          .map(getHealthcareServiceId)
+          .filter(
+            (id): id is string =>
+              id !== undefined &&
+              publicServiceIds.has(id) &&
+              serviceById.get(id)?.providedBy?.reference === role.organization?.reference
+          )
+      )
     );
-    if (selectedServiceId && (!publicServiceIds.has(selectedServiceId) || !assignedServiceIds.has(selectedServiceId))) continue;
+    if (selectedServiceId && (!publicServiceIds.has(selectedServiceId) || !assignedServiceIds.has(selectedServiceId)))
+      continue;
 
     entries.push({
       resource: {
@@ -662,7 +861,11 @@ export async function appointmentAvailableHandler(req: FhirRequest): Promise<Fhi
     if (!included.has(scheduleKey)) {
       included.add(scheduleKey);
       entries.push({
-        resource: { resourceType: 'Schedule', id: scheduleId, actor: [{ reference: `Practitioner/${practitionerId}` }] },
+        resource: {
+          resourceType: 'Schedule',
+          id: scheduleId,
+          actor: [{ reference: `Practitioner/${practitionerId}` }],
+        },
       });
     }
     const practitionerKey = `Practitioner/${practitionerId}`;
@@ -682,10 +885,12 @@ export async function appointmentAvailableHandler(req: FhirRequest): Promise<Fhi
       ?.map((participant) => /^Practitioner\/([^/]+)$/.exec(participant.actor?.reference ?? '')?.[1])
       .find((id): id is string => Boolean(id));
     if (!practitionerId || included.has(`Practitioner/${practitionerId}`)) continue;
-    const practitioner = await ctx.systemRepo.readResource<Practitioner>('Practitioner', practitionerId).catch((error) => {
-      if (isNotFound(normalizeOperationOutcome(error))) return undefined;
-      throw error;
-    });
+    const practitioner = await ctx.systemRepo
+      .readResource<Practitioner>('Practitioner', practitionerId)
+      .catch((error) => {
+        if (isNotFound(normalizeOperationOutcome(error))) return undefined;
+        throw error;
+      });
     if (!practitioner || practitioner.meta?.project !== ctx.project.id) continue;
     included.add(`Practitioner/${practitionerId}`);
     entries.push({ resource: toPublicPractitioner(practitioner) });
@@ -705,7 +910,8 @@ export async function appointmentBookHandler(req: FhirRequest): Promise<FhirResp
   const description = params.description?.trim();
   const serviceId = getHealthcareServiceId(params.service);
   if (params.service && !serviceId) return [badRequest('A HealthcareService reference is required.')];
-  if (description && description.length > 200) return [badRequest('Appointment description must be 200 characters or fewer.')];
+  if (description && description.length > 200)
+    return [badRequest('Appointment description must be 200 characters or fewer.')];
 
   const appointment = await ctx.systemRepo.ensureInTransaction(
     async (txRepo) => {
@@ -716,7 +922,8 @@ export async function appointmentBookHandler(req: FhirRequest): Promise<FhirResp
       const scheduleId = /^Schedule\/([^/]+)$/.exec(slot.schedule?.reference ?? '')?.[1];
       if (!scheduleId) throw new OperationOutcomeError(badRequest('The Slot is not attached to a valid Schedule.'));
       const schedule = await txRepo.readResource<Schedule>('Schedule', scheduleId);
-      if (schedule.meta?.project !== ctx.project.id || schedule.active === false) throw new OperationOutcomeError(conflict('The Schedule is no longer active.'));
+      if (schedule.meta?.project !== ctx.project.id || schedule.active === false)
+        throw new OperationOutcomeError(conflict('The Schedule is no longer active.'));
       const practitionerRefs = schedule.actor
         ?.map((actor) => actor.reference)
         .filter((reference): reference is string => /^Practitioner\/[^/]+$/.test(reference ?? ''));
@@ -725,10 +932,13 @@ export async function appointmentBookHandler(req: FhirRequest): Promise<FhirResp
       }
       const practitionerId = practitionerRefs[0].slice('Practitioner/'.length);
       const practitioner = await txRepo.readResource<Practitioner>('Practitioner', practitionerId);
-      if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false) throw new OperationOutcomeError(conflict('The Practitioner is not active.'));
+      if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false)
+        throw new OperationOutcomeError(conflict('The Practitioner is not active.'));
       let healthcareService: HealthcareService | undefined;
       if (serviceId && !(await isAssignedToService(txRepo, practitionerId, serviceId, ctx.project.id))) {
-        throw new OperationOutcomeError(conflict('The Practitioner is not assigned to the selected HealthcareService.'));
+        throw new OperationOutcomeError(
+          conflict('The Practitioner is not assigned to the selected HealthcareService.')
+        );
       }
       if (serviceId) healthcareService = await txRepo.readResource<HealthcareService>('HealthcareService', serviceId);
       if (await findActiveAppointmentForSlot(txRepo, slotId)) {
@@ -752,11 +962,14 @@ export async function appointmentBookHandler(req: FhirRequest): Promise<FhirResp
         participant: [
           { actor: { reference: `Patient/${patientId}` }, status: 'accepted' },
           { actor: { reference: `Practitioner/${practitionerId}` }, status: 'accepted' },
-          ...(serviceId ? [{ actor: { reference: `HealthcareService/${serviceId}` }, status: 'accepted' as const }] : []),
+          ...(serviceId
+            ? [{ actor: { reference: `HealthcareService/${serviceId}` }, status: 'accepted' as const }]
+            : []),
         ],
       };
       const conflictAppointment = await findAppointmentConflict(txRepo, newAppointment);
-      if (conflictAppointment) throw new OperationOutcomeError(conflict('The Practitioner has an overlapping Appointment.'));
+      if (conflictAppointment)
+        throw new OperationOutcomeError(conflict('The Practitioner has an overlapping Appointment.'));
 
       await txRepo.updateResource({ ...slot, status: 'busy' });
       return txRepo.createResource<Appointment>(newAppointment);
@@ -781,7 +994,8 @@ export async function appointmentCancelHandler(req: FhirRequest): Promise<FhirRe
       const belongsToPatient = current.participant?.some(
         (participant) => participant.actor?.reference === `Patient/${patientId}`
       );
-      if (!belongsToPatient) throw new OperationOutcomeError(forbidden('Patients may only cancel their own Appointments.'));
+      if (!belongsToPatient)
+        throw new OperationOutcomeError(forbiddenOutcome('Patients may only cancel their own Appointments.'));
       const cancellable = ['proposed', 'pending', 'booked', 'waitlist'].includes(current.status ?? '');
       const unscheduledWaitlist = current.status === 'waitlist' && !current.start && !current.slot?.length;
       const start = current.start ? new Date(current.start).getTime() : Number.NaN;
@@ -808,55 +1022,82 @@ export async function appointmentCancelHandler(req: FhirRequest): Promise<FhirRe
 export async function appointmentStaffCancelHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
   const practitionerId = /^Practitioner\/([^/]+)$/.exec(ctx.profile.reference ?? '')?.[1];
-  if (!ctx.membership.admin && !practitionerId) throw new OperationOutcomeError(forbidden('Only authenticated staff may cancel an Appointment.'));
+  if (!ctx.membership.admin && !practitionerId)
+    throw new OperationOutcomeError(forbiddenOutcome('Only authenticated staff may cancel an Appointment.'));
   const params = parseInputParameters<StaffCancelParameters>(staffCancelOperation, req);
   const appointmentId = /^Appointment\/([^/]+)$/.exec(params.appointment.reference ?? '')?.[1];
   const reason = params.reason.trim();
   if (!appointmentId) return [badRequest('An Appointment reference is required.')];
-  if (!reason || reason.length > 500) return [badRequest('Cancellation reason is required and must be 500 characters or fewer.')];
+  if (!reason || reason.length > 500)
+    return [badRequest('Cancellation reason is required and must be 500 characters or fewer.')];
   if (practitionerId && !ctx.membership.admin) {
     const practitioner = await ctx.systemRepo.readResource<Practitioner>('Practitioner', practitionerId);
     if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false) {
-      throw new OperationOutcomeError(forbidden('Inactive or out-of-project Practitioners cannot cancel Appointments.'));
+      throw new OperationOutcomeError(
+        forbiddenOutcome('Inactive or out-of-project Practitioners cannot cancel Appointments.')
+      );
     }
   }
 
-  const appointment = await ctx.repo.ensureInTransaction(async (txRepo) => {
-    await txRepo.executeRawSql(
-      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-      [`${ctx.project.id}:Appointment:cancel:${appointmentId}`],
-      { resourceTypes: ['Appointment'], operation: 'write', mode: DatabaseMode.WRITER, source: 'appointment.staffCancelLock' }
-    );
-    const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
-    if (current.meta?.project !== ctx.project.id) throw new OperationOutcomeError(forbidden('Appointment belongs to another project.'));
-    if (!['proposed', 'pending', 'booked', 'waitlist'].includes(current.status ?? '')) {
-      throw new OperationOutcomeError(conflict('Only an active Appointment can be cancelled.'));
-    }
-    const unscheduledWaitlist = current.status === 'waitlist' && !current.start && !current.slot?.length;
-    const startsAt = current.start ? new Date(current.start).getTime() : Number.NaN;
-    if (!unscheduledWaitlist && (!Number.isFinite(startsAt) || startsAt <= Date.now())) {
-      throw new OperationOutcomeError(conflict('Only future scheduled Appointments can be cancelled.'));
-    }
-    if (practitionerId && !ctx.membership.admin && unscheduledWaitlist) {
-      throw new OperationOutcomeError(forbidden('Only a Project Admin may cancel an unassigned waitlist request.'));
-    }
-    if (practitionerId && !ctx.membership.admin && !(current.participant ?? []).some((participant) =>
-      participant.actor?.reference === `Practitioner/${practitionerId}`
-    )) {
-      throw new OperationOutcomeError(forbidden('Only the Practitioner assigned to this Appointment may cancel it.'));
-    }
-    const at = new Date().toISOString();
-    const actor = practitionerId ? `Practitioner/${practitionerId}` : 'Project Admin';
-    const updated = await txRepo.updateResource<Appointment>({
-      ...current,
-      status: 'cancelled',
-      comment: [current.comment, `[${at} · ${actor}] cancelled: ${reason}`].filter(Boolean).join('\n'),
-    }, current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined);
-    const slotIds = new Set(current.slot?.map((slot) => /^Slot\/([^/]+)$/.exec(slot.reference ?? '')?.[1])
-      .filter((id): id is string => Boolean(id)) ?? []);
-    for (const slotId of slotIds) await releaseSlotIfSchedulable(txRepo, slotId);
-    return updated;
-  }, { resourceTypes: ['Appointment', 'Slot', 'Schedule', 'Practitioner'], source: 'appointment.staffCancel' });
+  const appointment = await ctx.repo.ensureInTransaction(
+    async (txRepo) => {
+      await txRepo.executeRawSql(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`${ctx.project.id}:Appointment:cancel:${appointmentId}`],
+        {
+          resourceTypes: ['Appointment'],
+          operation: 'write',
+          mode: DatabaseMode.WRITER,
+          source: 'appointment.staffCancelLock',
+        }
+      );
+      const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      if (current.meta?.project !== ctx.project.id)
+        throw new OperationOutcomeError(forbiddenOutcome('Appointment belongs to another project.'));
+      if (!['proposed', 'pending', 'booked', 'waitlist'].includes(current.status ?? '')) {
+        throw new OperationOutcomeError(conflict('Only an active Appointment can be cancelled.'));
+      }
+      const unscheduledWaitlist = current.status === 'waitlist' && !current.start && !current.slot?.length;
+      const startsAt = current.start ? new Date(current.start).getTime() : Number.NaN;
+      if (!unscheduledWaitlist && (!Number.isFinite(startsAt) || startsAt <= Date.now())) {
+        throw new OperationOutcomeError(conflict('Only future scheduled Appointments can be cancelled.'));
+      }
+      if (practitionerId && !ctx.membership.admin && unscheduledWaitlist) {
+        throw new OperationOutcomeError(
+          forbiddenOutcome('Only a Project Admin may cancel an unassigned waitlist request.')
+        );
+      }
+      if (
+        practitionerId &&
+        !ctx.membership.admin &&
+        !(current.participant ?? []).some(
+          (participant) => participant.actor?.reference === `Practitioner/${practitionerId}`
+        )
+      ) {
+        throw new OperationOutcomeError(
+          forbiddenOutcome('Only the Practitioner assigned to this Appointment may cancel it.')
+        );
+      }
+      const at = new Date().toISOString();
+      const actor = practitionerId ? `Practitioner/${practitionerId}` : 'Project Admin';
+      const updated = await txRepo.updateResource<Appointment>(
+        {
+          ...current,
+          status: 'cancelled',
+          comment: [current.comment, `[${at} · ${actor}] cancelled: ${reason}`].filter(Boolean).join('\n'),
+        },
+        current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
+      );
+      const slotIds = new Set(
+        current.slot
+          ?.map((slot) => /^Slot\/([^/]+)$/.exec(slot.reference ?? '')?.[1])
+          .filter((id): id is string => Boolean(id)) ?? []
+      );
+      for (const slotId of slotIds) await releaseSlotIfSchedulable(txRepo, slotId);
+      return updated;
+    },
+    { resourceTypes: ['Appointment', 'Slot', 'Schedule', 'Practitioner'], source: 'appointment.staffCancel' }
+  );
   return [allOk, buildOutputParameters(staffCancelOperation, { return: appointment })];
 }
 
@@ -875,7 +1116,8 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
       const belongsToPatient = current.participant?.some(
         (participant) => participant.actor?.reference === `Patient/${patientId}`
       );
-      if (!belongsToPatient) throw new OperationOutcomeError(forbidden('Patients may only reschedule their own Appointments.'));
+      if (!belongsToPatient)
+        throw new OperationOutcomeError(forbiddenOutcome('Patients may only reschedule their own Appointments.'));
       if (!['proposed', 'pending', 'booked', 'waitlist'].includes(current.status ?? '')) {
         throw new OperationOutcomeError(badRequest('Only future scheduled Appointments can be rescheduled.'));
       }
@@ -883,9 +1125,10 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
       if (!Number.isFinite(currentStart) || currentStart <= Date.now()) {
         throw new OperationOutcomeError(badRequest('Only future scheduled Appointments can be rescheduled.'));
       }
-      const oldSlotIds = current.slot
-        ?.map((slot) => /^Slot\/([^/]+)$/.exec(slot.reference ?? '')?.[1])
-        .filter((id): id is string => Boolean(id)) ?? [];
+      const oldSlotIds =
+        current.slot
+          ?.map((slot) => /^Slot\/([^/]+)$/.exec(slot.reference ?? '')?.[1])
+          .filter((id): id is string => Boolean(id)) ?? [];
       if (oldSlotIds.length !== 1) {
         throw new OperationOutcomeError(badRequest('Only Appointments linked to one Slot can be rescheduled.'));
       }
@@ -898,7 +1141,8 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
       const scheduleId = /^Schedule\/([^/]+)$/.exec(newSlot.schedule?.reference ?? '')?.[1];
       if (!scheduleId) throw new OperationOutcomeError(badRequest('The Slot is not attached to a valid Schedule.'));
       const schedule = await txRepo.readResource<Schedule>('Schedule', scheduleId);
-      if (schedule.meta?.project !== ctx.project.id || schedule.active === false) throw new OperationOutcomeError(conflict('The Schedule is no longer active.'));
+      if (schedule.meta?.project !== ctx.project.id || schedule.active === false)
+        throw new OperationOutcomeError(conflict('The Schedule is no longer active.'));
       const practitionerRefs = schedule.actor
         ?.map((actor) => actor.reference)
         .filter((reference): reference is string => /^Practitioner\/[^/]+$/.test(reference ?? ''));
@@ -907,10 +1151,15 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
       }
       const practitionerId = practitionerRefs[0].slice('Practitioner/'.length);
       const practitioner = await txRepo.readResource<Practitioner>('Practitioner', practitionerId);
-      if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false) throw new OperationOutcomeError(conflict('The Practitioner is not active.'));
-      const serviceId = current.participant?.map((participant) => getHealthcareServiceId(participant.actor)).find(Boolean);
+      if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false)
+        throw new OperationOutcomeError(conflict('The Practitioner is not active.'));
+      const serviceId = current.participant
+        ?.map((participant) => getHealthcareServiceId(participant.actor))
+        .find(Boolean);
       if (serviceId && !(await isAssignedToService(txRepo, practitionerId, serviceId, ctx.project.id))) {
-        throw new OperationOutcomeError(conflict('The selected Practitioner is not assigned to this Appointment service.'));
+        throw new OperationOutcomeError(
+          conflict('The selected Practitioner is not assigned to this Appointment service.')
+        );
       }
       if (await findActiveAppointmentForSlot(txRepo, newSlotId)) {
         throw new OperationOutcomeError(conflict('An active Appointment already references this Slot.'));
@@ -929,7 +1178,8 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
         ],
       };
       const conflictAppointment = await findAppointmentConflict(txRepo, updated, current.id);
-      if (conflictAppointment) throw new OperationOutcomeError(conflict('The Practitioner has an overlapping Appointment.'));
+      if (conflictAppointment)
+        throw new OperationOutcomeError(conflict('The Practitioner has an overlapping Appointment.'));
 
       await txRepo.updateResource({ ...newSlot, status: 'busy' });
       const saved = await txRepo.updateResource<Appointment>(updated);
@@ -945,7 +1195,8 @@ export async function appointmentRescheduleHandler(req: FhirRequest): Promise<Fh
 function getPatientId(): string {
   const reference = getAuthenticatedContext().profile.reference ?? '';
   const patientId = /^Patient\/([^/]+)$/.exec(reference)?.[1];
-  if (!patientId) throw new OperationOutcomeError(forbidden('This operation is only available to Patient profiles.'));
+  if (!patientId)
+    throw new OperationOutcomeError(forbiddenOutcome('This operation is only available to Patient profiles.'));
   return patientId;
 }
 
@@ -956,7 +1207,7 @@ function isFutureInterval(slot: Slot): boolean {
   return Number.isFinite(start) && Number.isFinite(end) && start > Date.now() && end > start;
 }
 
-async function releaseSlotIfSchedulable(repo: SystemRepository, slotId: string): Promise<void> {
+async function releaseSlotIfSchedulable(repo: Repository, slotId: string): Promise<void> {
   const slot = await repo.readResource<Slot>('Slot', slotId);
   if (slot.status !== 'busy') return;
   const scheduleId = /^Schedule\/([^/]+)$/.exec(slot.schedule?.reference ?? '')?.[1];
@@ -1005,7 +1256,12 @@ function toPublicHealthcareService(service: HealthcareService): HealthcareServic
   };
 }
 
-async function isAssignedToService(repo: SystemRepository, practitionerId: string, serviceId: string, projectId: string): Promise<boolean> {
+async function isAssignedToService(
+  repo: Repository,
+  practitionerId: string,
+  serviceId: string,
+  projectId: string
+): Promise<boolean> {
   const service = await repo.readResource<HealthcareService>('HealthcareService', serviceId);
   if (service.active === false || service.meta?.project !== projectId) return false;
   const departmentId = /^Organization\/([^/]+)$/.exec(service.providedBy?.reference ?? '')?.[1];
@@ -1014,7 +1270,10 @@ async function isAssignedToService(repo: SystemRepository, practitionerId: strin
   if (department.active === false || department.meta?.project !== projectId) return false;
   let assigned = false;
   await repo.processAllResources<PractitionerRole>(
-    { resourceType: 'PractitionerRole', practitioner: `Practitioner/${practitionerId}`, active: 'true' },
+    parseSearchRequest<PractitionerRole>('PractitionerRole', {
+      practitioner: `Practitioner/${practitionerId}`,
+      active: 'true',
+    }),
     async (role) => {
       if (
         role.active !== false &&
@@ -1030,7 +1289,11 @@ async function isAssignedToService(repo: SystemRepository, practitionerId: strin
   return assigned;
 }
 
-async function hasActiveProviderForService(repo: SystemRepository, service: HealthcareService, projectId: string): Promise<boolean> {
+async function hasActiveProviderForService(
+  repo: Repository,
+  service: HealthcareService,
+  projectId: string
+): Promise<boolean> {
   if (service.meta?.project !== projectId) return false;
   const departmentId = /^Organization\/([^/]+)$/.exec(service.providedBy?.reference ?? '')?.[1];
   if (!departmentId) return false;
@@ -1038,12 +1301,16 @@ async function hasActiveProviderForService(repo: SystemRepository, service: Heal
   if (department.active === false || department.meta?.project !== projectId) return false;
   let hasProvider = false;
   await repo.processAllResources<PractitionerRole>(
-    { resourceType: 'PractitionerRole', active: 'true' },
+    parseSearchRequest<PractitionerRole>('PractitionerRole', { active: 'true' }),
     async (role) => {
       if (
-        hasProvider || role.meta?.project !== projectId || role.active === false || role.organization?.reference !== service.providedBy?.reference ||
+        hasProvider ||
+        role.meta?.project !== projectId ||
+        role.active === false ||
+        role.organization?.reference !== service.providedBy?.reference ||
         !role.healthcareService?.some((reference) => getHealthcareServiceId(reference) === service.id)
-      ) return;
+      )
+        return;
       const practitionerId = /^Practitioner\/([^/]+)$/.exec(role.practitioner?.reference ?? '')?.[1];
       if (!practitionerId) return;
       const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);

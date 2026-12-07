@@ -17,11 +17,23 @@ import {
   appointmentStartEncounterHandler,
   appointmentWaitlistHandler,
 } from './operations/appointments';
-import { medicationAdministrationRecordHandler, medicationAdministrationUpdateHandler } from './operations/medicationadministration';
+import {
+  medicationAdministrationRecordHandler,
+  medicationAdministrationUpdateHandler,
+} from './operations/medicationadministration';
 import { conditionRecordHandler, conditionReviewHandler } from './operations/condition';
 import { observationRecordHandler, observationUpdateHandler } from './operations/observation';
-import { encounterAddNoteHandler, encounterCancelHandler, encounterCompleteHandler, encounterRecordHandler, encounterUpdateDetailsHandler } from './operations/encounters';
-import { medicationStatementRecordHandler, medicationStatementUpdateStatusHandler } from './operations/medicationstatement';
+import {
+  encounterAddNoteHandler,
+  encounterCancelHandler,
+  encounterCompleteHandler,
+  encounterRecordHandler,
+  encounterUpdateDetailsHandler,
+} from './operations/encounters';
+import {
+  medicationStatementRecordHandler,
+  medicationStatementUpdateStatusHandler,
+} from './operations/medicationstatement';
 import { medicationRequestRecordHandler, medicationRequestUpdateStatusHandler } from './operations/medicationrequest';
 import { allergyIntoleranceRecordHandler, allergyIntoleranceReviewHandler } from './operations/allergyintolerance';
 import { projectInitHandler } from './operations/projectinit';
@@ -73,7 +85,9 @@ fhirRouter.get('/metadata', (_req, res) =>
           if (type === 'Binary') {
             return {
               type,
-              interaction: ['read', 'create', 'update', 'delete', 'history-instance', 'vread'].map((code) => ({ code })),
+              interaction: ['read', 'create', 'update', 'delete', 'history-instance', 'vread'].map((code) => ({
+                code,
+              })),
             };
           }
           const interactions = OPERATION_MANAGED_CLINICAL_RESOURCES.has(type)
@@ -125,7 +139,8 @@ fhirRouter.use(async (req, res) => {
     query: Object.create(null),
     body: req.body ?? {},
     headers: req.headers,
-    config: {},
+    // Booking, batch vitals, recurring Slots and Schedule retirement rely on all-or-nothing transaction bundles
+    config: { transactions: true },
   };
   if (
     req.method === 'POST' &&
@@ -135,7 +150,9 @@ fhirRouter.use(async (req, res) => {
   ) {
     const entries = Array.isArray(req.body.entry) ? req.body.entry : [];
     const unsupported = entries.find((entry: any) => {
-      const url = String(entry?.request?.url ?? '').replace(/^.*\/fhir\/R4\//, '').replace(/^\//, '');
+      const url = String(entry?.request?.url ?? '')
+        .replace(/^.*\/fhir\/R4\//, '')
+        .replace(/^\//, '');
       const resourceType = entry?.resource?.resourceType ?? url.split(/[/?]/)[0];
       return !SUPPORTED_FHIR_RESOURCES.includes(resourceType);
     });

@@ -1,10 +1,24 @@
 import { normalizeErrorString } from '@medplum/core';
-import type { Appointment, Bundle, HealthcareService, Parameters, Patient, Practitioner, PractitionerRole, ProjectMembership, ResourceType, Schedule, Slot, User } from '@medplum/fhirtypes';
+import type {
+  Appointment,
+  Bundle,
+  HealthcareService,
+  Parameters,
+  Patient,
+  Practitioner,
+  PractitionerRole,
+  ProjectMembership,
+  ResourceType,
+  Schedule,
+  Slot,
+  User,
+} from '@medplum/fhirtypes';
 import { SignInForm, useMedplum, useMedplumProfile } from '@medplum/react';
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useNavigate, useParams } from 'react-router';
 import { getRole, personName, ROLE_LABELS } from './access';
+import { getAuditNotes } from './audit-notes';
 import { EhrPage } from './EhrPage';
 import { DepartmentsPage } from './DepartmentsPage';
 import {
@@ -40,7 +54,8 @@ export function App() {
       .then((config) => setProjectId(config.projectId))
       .catch(setError);
   }, [client]);
-  if (client.isLoading()) return <main className="loading">Đang khôi phục phiên…</main>;
+  // A revoked or expired stored session is cleared by the client; fall through to sign-in instead of waiting forever
+  if (client.isLoading() && client.getActiveLogin()) return <main className="loading">Đang khôi phục phiên…</main>;
   if (!profile)
     return (
       <Routes>
@@ -152,15 +167,15 @@ export function App() {
               }
             />
             <Route path="/doctors" element={role !== 'Patient' ? <PeopleList type="Practitioner" /> : <Forbidden />} />
-            <Route
-              path="/patients/new"
-              element={role === 'Admin' ? <PersonEditor type="Patient" /> : <Forbidden />}
-            />
+            <Route path="/patients/new" element={role === 'Admin' ? <PersonEditor type="Patient" /> : <Forbidden />} />
             <Route
               path="/doctors/new"
               element={role === 'Admin' ? <PersonEditor type="Practitioner" /> : <Forbidden />}
             />
-            <Route path="/patients/:id/edit" element={<PatientEditorRoute role={role} profile={profile as Patient | Practitioner} />} />
+            <Route
+              path="/patients/:id/edit"
+              element={<PatientEditorRoute role={role} profile={profile as Patient | Practitioner} />}
+            />
             <Route
               path="/doctors/:id/edit"
               element={role === 'Admin' ? <PersonEditor type="Practitioner" /> : <Forbidden />}
@@ -220,8 +235,12 @@ function slotMatchesWaitlistPreference(appointment: Appointment, slot: Slot): bo
   const timezone = preference.extension?.find((extension) => extension.url === 'timezone')?.valueString;
   if (!startDate || !endDate || !timezone || !slot.start) return false;
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' })
-      .formatToParts(new Date(slot.start));
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date(slot.start));
     const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
     const localDate = `${values.year}-${values.month}-${values.day}`;
     return localDate >= startDate && localDate <= endDate;
@@ -232,20 +251,24 @@ function slotMatchesWaitlistPreference(appointment: Appointment, slot: Slot): bo
 
 function readRecurringSlotRules(schedule: Schedule): RecurringSlotSeries[] {
   if (!schedule.id) return [];
-  return (schedule.extension ?? []).filter((extension) => extension.url === RECURRING_SLOT_RULE_URL).flatMap((extension) => {
-    const children = extension.extension ?? [];
-    const value = (url: string): string | undefined => children.find((child) => child.url === url)?.valueString;
-    const weekdays = children.filter((child) => child.url === 'weekday').map((child) => child.valueInteger)
-      .filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6);
-    const id = value('series-id');
-    const startDate = children.find((child) => child.url === 'start-date')?.valueDate;
-    const endDate = children.find((child) => child.url === 'end-date')?.valueDate;
-    const startTime = children.find((child) => child.url === 'start-time')?.valueTime;
-    const endTime = children.find((child) => child.url === 'end-time')?.valueTime;
-    const timeZone = value('time-zone') ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
-    if (!id || !startDate || !endDate || !startTime || !endTime || weekdays.length === 0) return [];
-    return [{ id, schedule, freeSlotCount: 0, startDate, endDate, startTime, endTime, weekdays, timeZone }];
-  });
+  return (schedule.extension ?? [])
+    .filter((extension) => extension.url === RECURRING_SLOT_RULE_URL)
+    .flatMap((extension) => {
+      const children = extension.extension ?? [];
+      const value = (url: string): string | undefined => children.find((child) => child.url === url)?.valueString;
+      const weekdays = children
+        .filter((child) => child.url === 'weekday')
+        .map((child) => child.valueInteger)
+        .filter((day): day is number => day !== undefined && Number.isInteger(day) && day >= 0 && day <= 6);
+      const id = value('series-id');
+      const startDate = children.find((child) => child.url === 'start-date')?.valueDate;
+      const endDate = children.find((child) => child.url === 'end-date')?.valueDate;
+      const startTime = children.find((child) => child.url === 'start-time')?.valueTime;
+      const endTime = children.find((child) => child.url === 'end-time')?.valueTime;
+      const timeZone = value('time-zone') ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
+      if (!id || !startDate || !endDate || !startTime || !endTime || weekdays.length === 0) return [];
+      return [{ id, schedule, freeSlotCount: 0, startDate, endDate, startTime, endTime, weekdays, timeZone }];
+    });
 }
 
 function toRecurringSlotRuleExtension(rule: RecurringSlotSeries): NonNullable<Schedule['extension']>[number] {
@@ -386,6 +409,11 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  /** Drops cached scheduling searches so the next load reflects writes made moments ago. */
+  const reloadSchedulingData = useCallback(() => {
+    for (const type of ['Appointment', 'Slot', 'Schedule'] as const) client.invalidateSearches(type);
+    setRefresh((value) => value + 1);
+  }, [client]);
   const [recurringSeries, setRecurringSeries] = useState<RecurringSlotSeries[]>([]);
   const [selectedRecurringSeriesId, setSelectedRecurringSeriesId] = useState<string>();
   const [seriesPractitionerFilter, setSeriesPractitionerFilter] = useState('');
@@ -413,33 +441,51 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         client.searchResources('PractitionerRole', { _count: '1000' })
       );
     } else {
-      requests.push(client.post('fhir/R4/Appointment/$available', {
-        resourceType: 'Parameters',
-        parameter: selectedPatientService
-          ? [{ name: 'service', valueReference: { reference: `HealthcareService/${selectedPatientService}` } }]
-          : [],
-      }));
+      requests.push(
+        client.post('fhir/R4/Appointment/$available', {
+          resourceType: 'Parameters',
+          parameter: selectedPatientService
+            ? [{ name: 'service', valueReference: { reference: `HealthcareService/${selectedPatientService}` } }]
+            : [],
+        })
+      );
     }
     Promise.all(requests)
-      .then(([appointmentResults, patientResults, practitionerResults, scheduleResults, slotResults, serviceResults, practitionerRoleResults]) => {
-        if (!live) return;
-        setAppointments(appointmentResults as Appointment[]);
-        if (staff) {
-          setPatients(patientResults as Patient[]);
-          setPractitioners(practitionerResults as Practitioner[]);
-          setSchedules(scheduleResults as Schedule[]);
-          setSlots(slotResults as Slot[]);
-          setHospitalServices(serviceResults as HealthcareService[]);
-          setPractitionerRoles(practitionerRoleResults as PractitionerRole[]);
-        } else {
-          const availability = patientResults as Bundle | undefined;
-          const resources = availability?.entry?.flatMap((entry) => (entry.resource ? [entry.resource] : [])) ?? [];
-          setSlots(resources.filter((resource): resource is Slot => resource.resourceType === 'Slot'));
-          setSchedules(resources.filter((resource): resource is Schedule => resource.resourceType === 'Schedule'));
-          setPractitioners(resources.filter((resource): resource is Practitioner => resource.resourceType === 'Practitioner'));
-          setPatientServices(resources.filter((resource): resource is HealthcareService => resource.resourceType === 'HealthcareService'));
+      .then(
+        ([
+          appointmentResults,
+          patientResults,
+          practitionerResults,
+          scheduleResults,
+          slotResults,
+          serviceResults,
+          practitionerRoleResults,
+        ]) => {
+          if (!live) return;
+          setAppointments(appointmentResults as Appointment[]);
+          if (staff) {
+            setPatients(patientResults as Patient[]);
+            setPractitioners(practitionerResults as Practitioner[]);
+            setSchedules(scheduleResults as Schedule[]);
+            setSlots(slotResults as Slot[]);
+            setHospitalServices(serviceResults as HealthcareService[]);
+            setPractitionerRoles(practitionerRoleResults as PractitionerRole[]);
+          } else {
+            const availability = patientResults as Bundle | undefined;
+            const resources = availability?.entry?.flatMap((entry) => (entry.resource ? [entry.resource] : [])) ?? [];
+            setSlots(resources.filter((resource): resource is Slot => resource.resourceType === 'Slot'));
+            setSchedules(resources.filter((resource): resource is Schedule => resource.resourceType === 'Schedule'));
+            setPractitioners(
+              resources.filter((resource): resource is Practitioner => resource.resourceType === 'Practitioner')
+            );
+            setPatientServices(
+              resources.filter(
+                (resource): resource is HealthcareService => resource.resourceType === 'HealthcareService'
+              )
+            );
+          }
         }
-      })
+      )
       .catch((e) => {
         if (live) setError(e);
       });
@@ -459,38 +505,45 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       const grouped = new Map<string, RecurringSlotSeries>();
       const allSchedules: Schedule[] = [];
       for await (const page of client.searchResourcePages('Schedule', { _count: '100' })) allSchedules.push(...page);
-      const activeSchedules = allSchedules.filter((schedule): schedule is Schedule & { id: string } => schedule.active !== false && Boolean(schedule.id));
+      const activeSchedules = allSchedules.filter(
+        (schedule): schedule is Schedule & { id: string } => schedule.active !== false && Boolean(schedule.id)
+      );
       for (const schedule of activeSchedules) {
         for (const rule of readRecurringSlotRules(schedule)) grouped.set(rule.id, rule);
       }
       for (let index = 0; index < activeSchedules.length; index += 5) {
-        await Promise.all(activeSchedules.slice(index, index + 5).map(async (schedule) => {
-          for await (const page of client.searchResourcePages('Slot', {
-            schedule: `Schedule/${schedule.id}`,
-            status: 'free',
-            start: `ge${now}`,
-            _count: '100',
-            _sort: 'start',
-          })) {
-            for (const slot of page) {
-              const identifier = slot.identifier?.find((item) => item.system === RECURRING_SLOT_SERIES_SYSTEM)?.value;
-              if (!identifier || !slot.start) continue;
-              const current = grouped.get(identifier);
-              if (!current) continue;
-              grouped.set(identifier, {
-                ...current,
-                freeSlotCount: current.freeSlotCount + 1,
-                nextStart: !current.nextStart || slot.start < current.nextStart ? slot.start : current.nextStart,
-              });
+        await Promise.all(
+          activeSchedules.slice(index, index + 5).map(async (schedule) => {
+            for await (const page of client.searchResourcePages('Slot', {
+              schedule: `Schedule/${schedule.id}`,
+              status: 'free',
+              start: `ge${now}`,
+              _count: '100',
+              _sort: 'start',
+            })) {
+              for (const slot of page) {
+                const identifier = slot.identifier?.find((item) => item.system === RECURRING_SLOT_SERIES_SYSTEM)?.value;
+                if (!identifier || !slot.start) continue;
+                const current = grouped.get(identifier);
+                if (!current) continue;
+                grouped.set(identifier, {
+                  ...current,
+                  freeSlotCount: current.freeSlotCount + 1,
+                  nextStart: !current.nextStart || slot.start < current.nextStart ? slot.start : current.nextStart,
+                });
+              }
             }
-          }
-        }));
+          })
+        );
       }
       if (!live) return;
-      const summaries = [...grouped.entries()].map(([id, summary]) => ({ id, ...summary }))
-        .sort((left, right) => (left.nextStart ?? left.startDate).localeCompare(right.nextStart ?? right.startDate));
+      const summaries = [...grouped.values()].sort((left, right) =>
+        (left.nextStart ?? left.startDate).localeCompare(right.nextStart ?? right.startDate)
+      );
       setRecurringSeries(summaries);
-      setSelectedRecurringSeriesId((current) => summaries.some((series) => series.id === current) ? current : summaries[0]?.id);
+      setSelectedRecurringSeriesId((current) =>
+        summaries.some((series) => series.id === current) ? current : summaries[0]?.id
+      );
     };
     void loadSeries().catch((e) => {
       if (live) setError(e);
@@ -522,10 +575,10 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
     setError(undefined);
     setMessage('');
     try {
-      const currentSlot = await client.readResource<Slot>('Slot', slot.id);
+      const currentSlot = await client.readResource('Slot', selected.slot.id);
       if (currentSlot.status !== 'free') {
         setError(new Error('Khung giờ vừa được đặt. Hãy chọn khung giờ khác.'));
-        setRefresh((value) => value + 1);
+        reloadSchedulingData();
         return;
       }
       const existing = await client.searchResources('Appointment', {
@@ -569,7 +622,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       });
       setMessage('Đã tạo lịch hẹn và đánh dấu khung giờ bận.');
       form.reset();
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
     } finally {
@@ -593,7 +646,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
           parameter: [{ name: 'appointment', valueReference: { reference: `Appointment/${appointment.id}` } }],
         });
         setMessage('Đã hủy lịch hẹn và giải phóng khung giờ.');
-        setRefresh((value) => value + 1);
+        reloadSchedulingData();
         return;
       }
       await client.post('fhir/R4/Appointment/$staff-cancel', {
@@ -604,10 +657,10 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         ],
       });
       setMessage('Đã hủy lịch và lưu lý do vào lịch sử Appointment.');
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } finally {
       setBusy(false);
     }
@@ -641,10 +694,10 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       });
       setMessage('Đã đổi lịch và giải phóng khung giờ cũ.');
       form.reset();
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } finally {
       setBusy(false);
     }
@@ -667,7 +720,10 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         { name: 'slot', valueReference: { reference: `Slot/${slotId}` } },
       ];
       if (selectedPatientService) {
-        parameter.push({ name: 'service', valueReference: { reference: `HealthcareService/${selectedPatientService}` } });
+        parameter.push({
+          name: 'service',
+          valueReference: { reference: `HealthcareService/${selectedPatientService}` },
+        });
       }
       const description = String(data.get('patientAppointmentDescription') ?? '').trim();
       if (description) parameter.push({ name: 'description', valueString: description });
@@ -677,10 +733,10 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       });
       setMessage('Đã đặt lịch hẹn. Khung giờ được giữ trong cùng một giao dịch.');
       form.reset();
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } finally {
       setBusy(false);
     }
@@ -717,9 +773,11 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         );
       }
       await client.post('fhir/R4/Appointment/$waitlist', { resourceType: 'Parameters', parameter });
-      setMessage('Đã lưu yêu cầu chờ và khoảng ngày mong muốn. Nếu đã có yêu cầu cho dịch vụ này, yêu cầu đó được cập nhật.');
+      setMessage(
+        'Đã lưu yêu cầu chờ và khoảng ngày mong muốn. Nếu đã có yêu cầu cho dịch vụ này, yêu cầu đó được cập nhật.'
+      );
       form.reset();
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
     } finally {
@@ -745,10 +803,10 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         ],
       });
       setMessage('Đã ghép yêu cầu chờ với Slot; Appointment và lịch trống được cập nhật cùng transaction.');
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } finally {
       setBusy(false);
     }
@@ -757,7 +815,8 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
   async function recordAppointmentOutcome(appointment: Appointment, event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!staff || !appointment.id || !appointment.start || new Date(appointment.start) > new Date()) return;
-    if (!['proposed', 'pending', 'booked', 'arrived', 'checked-in', 'waitlist'].includes(appointment.status ?? '')) return;
+    if (!['proposed', 'pending', 'booked', 'arrived', 'checked-in', 'waitlist'].includes(appointment.status ?? ''))
+      return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const status = String(data.get('appointmentOutcome'));
@@ -784,7 +843,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       });
       const updated = result.parameter?.find((item) => item.name === 'return')?.resource as Appointment | undefined;
       if (!updated) throw new Error('Server did not return the updated Appointment.');
-      setAppointments((current) => current.map((item) => item.id === updated.id ? updated : item));
+      setAppointments((current) => current.map((item) => (item.id === updated.id ? updated : item)));
       setMessage(status === 'fulfilled' ? 'Đã ghi nhận lịch hẹn hoàn tất.' : 'Đã ghi nhận bệnh nhân không đến.');
       form.reset();
     } catch (e) {
@@ -810,10 +869,10 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       await client.post('fhir/R4/Appointment/$check-in', { resourceType: 'Parameters', parameter });
       setMessage('Đã check-in bệnh nhân; trạng thái lịch chuyển sang arrived.');
       form.reset();
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } finally {
       setBusy(false);
     }
@@ -846,7 +905,13 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
     const start = new Date(String(data.get('availabilityStart')));
     const end = new Date(String(data.get('availabilityEnd')));
     const practitionerId = role === 'Doctor' ? profile.id : String(data.get('availabilityPractitioner'));
-    if (!practitionerId || !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start <= new Date() || end <= start) {
+    if (
+      !practitionerId ||
+      !Number.isFinite(start.getTime()) ||
+      !Number.isFinite(end.getTime()) ||
+      start <= new Date() ||
+      end <= start
+    ) {
       setError(new Error('Chọn bác sĩ và khung giờ tương lai hợp lệ.'));
       return;
     }
@@ -889,7 +954,12 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         if (!slot.start || !slot.end || slot.status === 'entered-in-error') return false;
         const slotStart = new Date(slot.start);
         const slotEnd = new Date(slot.end);
-        return Number.isFinite(slotStart.getTime()) && Number.isFinite(slotEnd.getTime()) && start < slotEnd && slotStart < end;
+        return (
+          Number.isFinite(slotStart.getTime()) &&
+          Number.isFinite(slotEnd.getTime()) &&
+          start < slotEnd &&
+          slotStart < end
+        );
       });
       if (slotConflict) {
         setError(new Error('Khung giờ giao nhau với một Slot hiện có.'));
@@ -904,7 +974,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       });
       setMessage('Đã thêm khung giờ trống.');
       form.reset();
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
     } finally {
@@ -921,7 +991,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
     const selectedSeries = recurringSeries.find((series) => series.id === seriesIdToReplace);
     const recurrenceTimeZone = replaceSeries
       ? selectedSeries?.timeZone
-      : Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
+      : (Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC');
     const seriesPractitionerId = /^Practitioner\/([^/]+)$/.exec(
       selectedSeries?.schedule.actor?.find((actor) => actor.reference?.startsWith('Practitioner/'))?.reference ?? ''
     )?.[1];
@@ -934,14 +1004,16 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       setError(new Error('Không xác định được múi giờ để tạo lịch lặp.'));
       return;
     }
-    const intervals = removeOverlappingIntervals(expandRecurringSlotIntervals({
-      startDate: new Date(`${String(data.get('recurringStartDate'))}T00:00:00`),
-      endDate: new Date(`${String(data.get('recurringEndDate'))}T00:00:00`),
-      startTime: String(data.get('recurringStartTime')),
-      endTime: String(data.get('recurringEndTime')),
-      weekdays: data.getAll('recurringWeekday').map(Number),
-      timeZone: recurrenceTimeZone,
-    })).filter(({ start }) => start > new Date());
+    const intervals = removeOverlappingIntervals(
+      expandRecurringSlotIntervals({
+        startDate: new Date(`${String(data.get('recurringStartDate'))}T00:00:00`),
+        endDate: new Date(`${String(data.get('recurringEndDate'))}T00:00:00`),
+        startTime: String(data.get('recurringStartTime')),
+        endTime: String(data.get('recurringEndTime')),
+        weekdays: data.getAll('recurringWeekday').map(Number),
+        timeZone: recurrenceTimeZone,
+      })
+    ).filter(({ start }) => start > new Date());
     if (!practitionerId || intervals.length === 0 || data.getAll('recurringWeekday').length === 0) {
       setError(new Error('Chọn các ngày và khoảng thời gian tương lai hợp lệ để tạo lịch.'));
       return;
@@ -957,8 +1029,14 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       const practitionerReference = `Practitioner/${practitionerId}`;
       const appointments: Appointment[] = [];
       const practitionerSchedules: Schedule[] = [];
-      for await (const page of client.searchResourcePages('Appointment', { actor: practitionerReference, _count: '100', _sort: 'date' })) appointments.push(...page);
-      for await (const page of client.searchResourcePages('Schedule', { actor: practitionerReference, _count: '100' })) practitionerSchedules.push(...page);
+      for await (const page of client.searchResourcePages('Appointment', {
+        actor: practitionerReference,
+        _count: '100',
+        _sort: 'date',
+      }))
+        appointments.push(...page);
+      for await (const page of client.searchResourcePages('Schedule', { actor: practitionerReference, _count: '100' }))
+        practitionerSchedules.push(...page);
       const oldSeriesSlots: Slot[] = [];
       if (replaceSeries && selectedSeries?.schedule.id) {
         for await (const page of client.searchResourcePages('Slot', {
@@ -967,12 +1045,16 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
           status: 'free',
           start: `ge${new Date().toISOString()}`,
           _count: '100',
-        })) oldSeriesSlots.push(...page);
+        }))
+          oldSeriesSlots.push(...page);
       }
       const activeSchedules = practitionerSchedules.filter((item) => item.active !== false);
       let schedule = replaceSeries
-        ? activeSchedules.find((item) => `Schedule/${item.id}` === selectedSeries?.schedule.id &&
-          readRecurringSlotRules(item).some((rule) => rule.id === seriesIdToReplace))
+        ? activeSchedules.find(
+            (item) =>
+              `Schedule/${item.id}` === selectedSeries?.schedule.id &&
+              readRecurringSlotRules(item).some((rule) => rule.id === seriesIdToReplace)
+          )
         : activeSchedules[0];
       if (replaceSeries && !schedule) {
         setError(new Error('Series không thuộc bác sĩ đã chọn hoặc Schedule của series đã ngừng hoạt động.'));
@@ -980,11 +1062,16 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       }
       const existingSlots: Slot[] = [];
       for (let index = 0; index < activeSchedules.length; index += 5) {
-        await Promise.all(activeSchedules.slice(index, index + 5).map(async (item) => {
-          for await (const page of client.searchResourcePages('Slot', { schedule: `Schedule/${item.id}`, _count: '100' })) {
-            existingSlots.push(...page);
-          }
-        }));
+        await Promise.all(
+          activeSchedules.slice(index, index + 5).map(async (item) => {
+            for await (const page of client.searchResourcePages('Slot', {
+              schedule: `Schedule/${item.id}`,
+              _count: '100',
+            })) {
+              existingSlots.push(...page);
+            }
+          })
+        );
       }
       const oldSlotIds = new Set(oldSeriesSlots.map((slot) => slot.id).filter((id): id is string => Boolean(id)));
       const availableIntervals = removeIntervalsConflictingWithSlots(intervals, existingSlots, oldSlotIds).filter(
@@ -1013,40 +1100,52 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         endDate: String(data.get('recurringEndDate')),
         startTime: String(data.get('recurringStartTime')),
         endTime: String(data.get('recurringEndTime')),
-        weekdays: data.getAll('recurringWeekday').map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+        weekdays: data
+          .getAll('recurringWeekday')
+          .map(Number)
+          .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
         timeZone: recurrenceTimeZone,
       };
-      const existingRules = (schedule.extension ?? []).filter((extension) =>
-        !(extension.url === RECURRING_SLOT_RULE_URL && extension.extension?.some((item) => item.url === 'series-id' && item.valueString === seriesId))
+      const existingRules = (schedule.extension ?? []).filter(
+        (extension) =>
+          !(
+            extension.url === RECURRING_SLOT_RULE_URL &&
+            extension.extension?.some((item) => item.url === 'series-id' && item.valueString === seriesId)
+          )
       );
       const updatedSchedule: Schedule = {
         ...schedule,
         extension: [...existingRules, toRecurringSlotRuleExtension(seriesRule)],
       };
-      const operationCount = (schedule.id ? 1 : 0) + oldSeriesSlots.filter((slot) => slot.id).length + availableIntervals.length;
+      const operationCount =
+        (schedule.id ? 1 : 0) + oldSeriesSlots.filter((slot) => slot.id).length + availableIntervals.length;
       if (operationCount > 100) {
         setError(new Error(`Thay series cần ${operationCount} thao tác, vượt giới hạn 100. Hãy rút ngắn khoảng ngày.`));
         return;
       }
       const transactionEntries = [
-        ...(schedule.id ? [
-          {
-            resource: updatedSchedule,
+        ...(schedule.id
+          ? [
+              {
+                resource: updatedSchedule,
+                request: {
+                  method: 'PUT',
+                  url: `Schedule/${schedule.id}`,
+                  ifMatch: schedule.meta?.versionId ? `W/\"${schedule.meta.versionId}\"` : undefined,
+                },
+              },
+            ]
+          : []),
+        ...oldSeriesSlots
+          .filter((slot) => slot.id)
+          .map((slot) => ({
+            resource: { ...slot, status: 'entered-in-error' },
             request: {
               method: 'PUT',
-              url: `Schedule/${schedule.id}`,
-              ifMatch: schedule.meta?.versionId ? `W/\"${schedule.meta.versionId}\"` : undefined,
+              url: `Slot/${slot.id}`,
+              ifMatch: slot.meta?.versionId ? `W/\"${slot.meta.versionId}\"` : undefined,
             },
-          },
-        ] : []),
-        ...oldSeriesSlots.filter((slot) => slot.id).map((slot) => ({
-          resource: { ...slot, status: 'entered-in-error' },
-          request: {
-            method: 'PUT',
-            url: `Slot/${slot.id}`,
-            ifMatch: slot.meta?.versionId ? `W/\"${slot.meta.versionId}\"` : undefined,
-          },
-        })),
+          })),
         ...availableIntervals.map(({ start, end }) => ({
           resource: {
             resourceType: 'Slot',
@@ -1076,7 +1175,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         } khung giờ bị trùng.`
       );
       form.reset();
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
     } finally {
@@ -1100,32 +1199,39 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         status: 'free',
         start: `ge${new Date().toISOString()}`,
         _count: '100',
-      })) seriesSlots.push(...page);
+      }))
+        seriesSlots.push(...page);
       for (let index = 0; index < seriesSlots.length; index += 100) {
         const batch = seriesSlots.slice(index, index + 100);
         await client.post('fhir/R4', {
           resourceType: 'Bundle',
           type: 'transaction',
-          entry: batch.filter((slot) => slot.id).map((slot) => ({
-            resource: { ...slot, status: 'busy-unavailable' },
-            request: {
-              method: 'PUT',
-              url: `Slot/${slot.id}`,
-              ifMatch: slot.meta?.versionId ? `W/\"${slot.meta.versionId}\"` : undefined,
-            },
-          })),
+          entry: batch
+            .filter((slot) => slot.id)
+            .map((slot) => ({
+              resource: { ...slot, status: 'busy-unavailable' },
+              request: {
+                method: 'PUT',
+                url: `Slot/${slot.id}`,
+                ifMatch: slot.meta?.versionId ? `W/\"${slot.meta.versionId}\"` : undefined,
+              },
+            })),
         });
       }
-      const latestSchedule = await client.readResource<Schedule>('Schedule', series.schedule.id);
+      const latestSchedule = await client.readResource('Schedule', series.schedule.id);
       await client.updateResource<Schedule>({
         ...latestSchedule,
-        extension: (latestSchedule.extension ?? []).filter((extension) =>
-          !(extension.url === RECURRING_SLOT_RULE_URL && extension.extension?.some((item) => item.url === 'series-id' && item.valueString === seriesId))
+        extension: (latestSchedule.extension ?? []).filter(
+          (extension) =>
+            !(
+              extension.url === RECURRING_SLOT_RULE_URL &&
+              extension.extension?.some((item) => item.url === 'series-id' && item.valueString === seriesId)
+            )
         ),
       });
       setMessage(`Đã ngừng ${seriesSlots.length} Slot còn trống; Slot đã có lịch hẹn được giữ nguyên.`);
       setSelectedRecurringSeriesId(undefined);
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
     } finally {
@@ -1143,7 +1249,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
     setMessage('');
     try {
       const [schedule, futureFreeSlots] = await Promise.all([
-        client.readResource<Schedule>('Schedule', scheduleId),
+        client.readResource('Schedule', scheduleId),
         client.searchResources('Slot', {
           schedule: `Schedule/${scheduleId}`,
           status: 'free',
@@ -1160,14 +1266,16 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         return;
       }
       const entries = [
-        ...futureFreeSlots.filter((slot) => slot.id).map((slot) => ({
-          resource: { ...slot, status: 'busy-unavailable' },
-          request: {
-            method: 'PUT',
-            url: `Slot/${slot.id}`,
-            ifMatch: slot.meta?.versionId ? `W/\"${slot.meta.versionId}\"` : undefined,
-          },
-        })),
+        ...futureFreeSlots
+          .filter((slot) => slot.id)
+          .map((slot) => ({
+            resource: { ...slot, status: 'busy-unavailable' },
+            request: {
+              method: 'PUT',
+              url: `Slot/${slot.id}`,
+              ifMatch: slot.meta?.versionId ? `W/\"${slot.meta.versionId}\"` : undefined,
+            },
+          })),
         {
           resource: { ...schedule, active: false },
           request: {
@@ -1180,7 +1288,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       await client.post('fhir/R4', { resourceType: 'Bundle', type: 'transaction', entry: entries });
       setMessage(`Đã tắt Schedule và ngừng ${futureFreeSlots.length} Slot còn trống trong tương lai.`);
       form.reset();
-      setRefresh((value) => value + 1);
+      reloadSchedulingData();
     } catch (e) {
       setError(e);
     } finally {
@@ -1190,17 +1298,29 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
 
   const availableSlots = findAvailableSlots(slots, schedules, role === 'Doctor' ? doctorProfile?.id : undefined).filter(
     ({ practitionerReference }) =>
-      practitioners.some((practitioner) => `Practitioner/${practitioner.id}` === practitionerReference && practitioner.active !== false)
+      practitioners.some(
+        (practitioner) => `Practitioner/${practitioner.id}` === practitionerReference && practitioner.active !== false
+      )
   );
-  const selectedPatientWaitlist = patientProfile && selectedPatientService
-    ? appointments.find((appointment) => appointment.status === 'waitlist' && !appointment.start &&
-      appointment.participant?.some((participant) => participant.actor?.reference === `HealthcareService/${selectedPatientService}`))
-    : undefined;
+  const selectedPatientWaitlist =
+    patientProfile && selectedPatientService
+      ? appointments.find(
+          (appointment) =>
+            appointment.status === 'waitlist' &&
+            !appointment.start &&
+            appointment.participant?.some(
+              (participant) => participant.actor?.reference === `HealthcareService/${selectedPatientService}`
+            )
+        )
+      : undefined;
   const displayedRecurringSeries = recurringSeries.filter((series) => {
-    const practitionerReference = series.schedule.actor?.find((actor) => actor.reference?.startsWith('Practitioner/'))?.reference;
+    const practitionerReference = series.schedule.actor?.find((actor) =>
+      actor.reference?.startsWith('Practitioner/')
+    )?.reference;
     return !seriesPractitionerFilter || practitionerReference === `Practitioner/${seriesPractitionerFilter}`;
   });
-  const selectedRecurringSeries = displayedRecurringSeries.find((series) => series.id === selectedRecurringSeriesId) ?? displayedRecurringSeries[0];
+  const selectedRecurringSeries =
+    displayedRecurringSeries.find((series) => series.id === selectedRecurringSeriesId) ?? displayedRecurringSeries[0];
   useEffect(() => {
     if (editRecurringSeries && !displayedRecurringSeries.some((series) => series.id === selectedRecurringSeriesId)) {
       setEditRecurringSeries(false);
@@ -1232,27 +1352,42 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       {!staff && (
         <form className="panel editor" onSubmit={bookOwnAppointment}>
           <h2>Đặt lịch khám</h2>
-          <p className="muted">Chọn một khung giờ còn trống trong 90 ngày tới. Bác sĩ và thời gian được xác nhận lại khi đặt.</p>
+          <p className="muted">
+            Chọn một khung giờ còn trống trong 90 ngày tới. Bác sĩ và thời gian được xác nhận lại khi đặt.
+          </p>
           <div className="form-grid">
             <label>
               Dịch vụ khám
-              <select value={selectedPatientService} onChange={(event) => {
-                setSlots([]);
-                setSelectedPatientService(event.target.value);
-              }}>
+              <select
+                value={selectedPatientService}
+                onChange={(event) => {
+                  setSlots([]);
+                  setSelectedPatientService(event.target.value);
+                }}
+              >
                 <option value="">Tất cả dịch vụ</option>
-                {patientServices.map((service) => <option key={service.id} value={service.id}>{service.name ?? service.id}</option>)}
+                {patientServices.map((service) => (
+                  <option key={service.id} value={service.id}>
+                    {service.name ?? service.id}
+                  </option>
+                ))}
               </select>
             </label>
             <label>
               Khung giờ trống
               <select name="patientSlot" required defaultValue="">
-                <option value="" disabled>Chọn khung giờ</option>
+                <option value="" disabled>
+                  Chọn khung giờ
+                </option>
                 {availableSlots.map(({ slot, practitionerReference }) => {
-                  const practitioner = practitioners.find((item) => `Practitioner/${item.id}` === practitionerReference);
+                  const practitioner = practitioners.find(
+                    (item) => `Practitioner/${item.id}` === practitionerReference
+                  );
                   return (
                     <option key={slot.id} value={slot.id}>
-                      {new Date(slot.start!).toLocaleString('vi-VN')} – {new Date(slot.end!).toLocaleTimeString('vi-VN')} · {practitioner ? personName(practitioner) : 'Bác sĩ'}
+                      {new Date(slot.start!).toLocaleString('vi-VN')} –{' '}
+                      {new Date(slot.end!).toLocaleTimeString('vi-VN')} ·{' '}
+                      {practitioner ? personName(practitioner) : 'Bác sĩ'}
                     </option>
                   );
                 })}
@@ -1280,17 +1415,51 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       {!staff && selectedPatientService && (availableSlots.length === 0 || selectedPatientWaitlist) && (
         <form className="panel editor" onSubmit={joinWaitlist}>
           <h2>{selectedPatientWaitlist ? 'Cập nhật yêu cầu chờ' : 'Đăng ký danh sách chờ'}</h2>
-          <p className="muted">Chọn khoảng ngày bạn có thể đến. Nhân viên chỉ ghép lịch nằm trong khoảng ngày đó và dịch vụ đã chọn.</p>
+          <p className="muted">
+            Chọn khoảng ngày bạn có thể đến. Nhân viên chỉ ghép lịch nằm trong khoảng ngày đó và dịch vụ đã chọn.
+          </p>
           <div className="form-grid">
-            <label>Ngày sớm nhất (không bắt buộc)<input name="waitlistStartDate" type="date" min={getLocalCalendarDate()} defaultValue={selectedPatientWaitlist?.extension?.find((extension) => extension.url === WAITLIST_PREFERENCE_URL)?.extension?.find((extension) => extension.url === 'start-date')?.valueDate} /></label>
-            <label>Ngày muộn nhất (không bắt buộc)<input name="waitlistEndDate" type="date" min={getLocalCalendarDate()} defaultValue={selectedPatientWaitlist?.extension?.find((extension) => extension.url === WAITLIST_PREFERENCE_URL)?.extension?.find((extension) => extension.url === 'end-date')?.valueDate} /></label>
+            <label>
+              Ngày sớm nhất (không bắt buộc)
+              <input
+                name="waitlistStartDate"
+                type="date"
+                min={getLocalCalendarDate()}
+                defaultValue={
+                  selectedPatientWaitlist?.extension
+                    ?.find((extension) => extension.url === WAITLIST_PREFERENCE_URL)
+                    ?.extension?.find((extension) => extension.url === 'start-date')?.valueDate
+                }
+              />
+            </label>
+            <label>
+              Ngày muộn nhất (không bắt buộc)
+              <input
+                name="waitlistEndDate"
+                type="date"
+                min={getLocalCalendarDate()}
+                defaultValue={
+                  selectedPatientWaitlist?.extension
+                    ?.find((extension) => extension.url === WAITLIST_PREFERENCE_URL)
+                    ?.extension?.find((extension) => extension.url === 'end-date')?.valueDate
+                }
+              />
+            </label>
           </div>
           <label>
             Nội dung cần trao đổi (không bắt buộc)
-            <textarea name="waitlistDescription" maxLength={200} rows={2} defaultValue={selectedPatientWaitlist?.description ?? ''} placeholder="Ví dụ: Có thể đến trong giờ hành chính" />
+            <textarea
+              name="waitlistDescription"
+              maxLength={200}
+              rows={2}
+              defaultValue={selectedPatientWaitlist?.description ?? ''}
+              placeholder="Ví dụ: Có thể đến trong giờ hành chính"
+            />
           </label>
           <div className="form-actions">
-            <button className="button primary" disabled={busy}>{busy ? 'Đang lưu…' : selectedPatientWaitlist ? 'Cập nhật yêu cầu' : 'Vào danh sách chờ'}</button>
+            <button className="button primary" disabled={busy}>
+              {busy ? 'Đang lưu…' : selectedPatientWaitlist ? 'Cập nhật yêu cầu' : 'Vào danh sách chờ'}
+            </button>
           </div>
         </form>
       )}
@@ -1321,10 +1490,14 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
                   Chọn khung giờ
                 </option>
                 {availableSlots.map(({ slot, practitionerReference }) => {
-                  const practitioner = practitioners.find((item) => `Practitioner/${item.id}` === practitionerReference);
+                  const practitioner = practitioners.find(
+                    (item) => `Practitioner/${item.id}` === practitionerReference
+                  );
                   return (
                     <option key={slot.id} value={slot.id}>
-                      {new Date(slot.start!).toLocaleString('vi-VN')} – {new Date(slot.end!).toLocaleTimeString('vi-VN')} · {practitioner ? personName(practitioner) : 'Bác sĩ'}
+                      {new Date(slot.start!).toLocaleString('vi-VN')} –{' '}
+                      {new Date(slot.end!).toLocaleTimeString('vi-VN')} ·{' '}
+                      {practitioner ? personName(practitioner) : 'Bác sĩ'}
                     </option>
                   );
                 })}
@@ -1339,10 +1512,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
             </label>
           </div>
           <div className="form-actions">
-            <button
-              className="button primary"
-              disabled={busy || patients.length === 0 || availableSlots.length === 0}
-            >
+            <button className="button primary" disabled={busy || patients.length === 0 || availableSlots.length === 0}>
               {busy ? 'Đang lưu…' : 'Tạo lịch hẹn'}
             </button>
           </div>
@@ -1377,12 +1547,7 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
             )}
             <label>
               Bắt đầu
-              <input
-                name="availabilityStart"
-                type="datetime-local"
-                min={localDateTimeValue(new Date())}
-                required
-              />
+              <input name="availabilityStart" type="datetime-local" min={localDateTimeValue(new Date())} required />
             </label>
             <label>
               Kết thúc
@@ -1397,35 +1562,101 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
         </form>
       )}
       {staff && (
-        <form key={`${selectedRecurringSeries?.id ?? 'new'}:${editRecurringSeries}`} className="panel editor" onSubmit={createRecurringAvailability}>
+        <form
+          key={`${selectedRecurringSeries?.id ?? 'new'}:${editRecurringSeries}`}
+          className="panel editor"
+          onSubmit={createRecurringAvailability}
+        >
           <h2>{editRecurringSeries ? 'Chỉnh sửa quy tắc lịch lặp' : 'Tạo khung giờ lặp'}</h2>
-          <p className="muted">Ngày và giờ được diễn giải theo {editRecurringSeries ? selectedRecurringSeries?.timeZone : (Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC')}. Quy tắc được lưu trên Schedule và vẫn có thể chỉnh sửa khi không còn Slot trống. Slot đã có lịch hẹn được giữ nguyên. Mỗi transaction tối đa 100 thao tác.</p>
+          <p className="muted">
+            Ngày và giờ được diễn giải theo{' '}
+            {editRecurringSeries
+              ? selectedRecurringSeries?.timeZone
+              : (Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC')}
+            . Quy tắc được lưu trên Schedule và vẫn có thể chỉnh sửa khi không còn Slot trống. Slot đã có lịch hẹn được
+            giữ nguyên. Mỗi transaction tối đa 100 thao tác.
+          </p>
           <div className="form-grid">
             {role === 'Admin' ? (
               <label>
                 Bác sĩ
                 <select name="availabilityPractitioner" required defaultValue="">
-                  <option value="" disabled>Chọn bác sĩ</option>
-                  {practitioners.filter((practitioner) => practitioner.active !== false).map((practitioner) => (
-                    <option key={practitioner.id} value={practitioner.id}>{personName(practitioner)}</option>
-                  ))}
+                  <option value="" disabled>
+                    Chọn bác sĩ
+                  </option>
+                  {practitioners
+                    .filter((practitioner) => practitioner.active !== false)
+                    .map((practitioner) => (
+                      <option key={practitioner.id} value={practitioner.id}>
+                        {personName(practitioner)}
+                      </option>
+                    ))}
                 </select>
               </label>
             ) : (
-              <label>Bác sĩ<input value={doctorProfile ? personName(doctorProfile) : 'Hồ sơ bác sĩ hiện tại'} disabled /></label>
+              <label>
+                Bác sĩ
+                <input value={doctorProfile ? personName(doctorProfile) : 'Hồ sơ bác sĩ hiện tại'} disabled />
+              </label>
             )}
-            <label>Ngày bắt đầu<input name="recurringStartDate" type="date" required defaultValue={editRecurringSeries ? selectedRecurringSeries?.startDate : undefined} /></label>
-            <label>Ngày kết thúc<input name="recurringEndDate" type="date" required defaultValue={editRecurringSeries ? selectedRecurringSeries?.endDate : undefined} /></label>
-            <label>Giờ bắt đầu<input name="recurringStartTime" type="time" required defaultValue={editRecurringSeries ? selectedRecurringSeries?.startTime : undefined} /></label>
-            <label>Giờ kết thúc<input name="recurringEndTime" type="time" required defaultValue={editRecurringSeries ? selectedRecurringSeries?.endTime : undefined} /></label>
+            <label>
+              Ngày bắt đầu
+              <input
+                name="recurringStartDate"
+                type="date"
+                required
+                defaultValue={editRecurringSeries ? selectedRecurringSeries?.startDate : undefined}
+              />
+            </label>
+            <label>
+              Ngày kết thúc
+              <input
+                name="recurringEndDate"
+                type="date"
+                required
+                defaultValue={editRecurringSeries ? selectedRecurringSeries?.endDate : undefined}
+              />
+            </label>
+            <label>
+              Giờ bắt đầu
+              <input
+                name="recurringStartTime"
+                type="time"
+                required
+                defaultValue={editRecurringSeries ? selectedRecurringSeries?.startTime : undefined}
+              />
+            </label>
+            <label>
+              Giờ kết thúc
+              <input
+                name="recurringEndTime"
+                type="time"
+                required
+                defaultValue={editRecurringSeries ? selectedRecurringSeries?.endTime : undefined}
+              />
+            </label>
             <label className="full-width">
-              <input name="replaceRecurringSeries" type="checkbox" checked={editRecurringSeries} disabled={!selectedRecurringSeries} onChange={(event) => setEditRecurringSeries(event.currentTarget.checked)} />
-              {' '}Chỉnh sửa quy tắc và thay Slot còn trống của series đã chọn
+              <input
+                name="replaceRecurringSeries"
+                type="checkbox"
+                checked={editRecurringSeries}
+                disabled={!selectedRecurringSeries}
+                onChange={(event) => setEditRecurringSeries(event.currentTarget.checked)}
+              />{' '}
+              Chỉnh sửa quy tắc và thay Slot còn trống của series đã chọn
             </label>
             <fieldset className="full-width">
               <legend>Ngày trong tuần</legend>
               {['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'].map((day, index) => (
-                <label key={day}><input name="recurringWeekday" type="checkbox" value={index} defaultChecked={editRecurringSeries && selectedRecurringSeries?.weekdays.includes(index)} /> {day}</label>
+                <label key={day}>
+                  <input
+                    name="recurringWeekday"
+                    type="checkbox"
+                    value={index}
+                    defaultChecked={editRecurringSeries && selectedRecurringSeries?.weekdays.includes(index)}
+                  />{' '}
+                  {day}
+                </label>
               ))}
             </fieldset>
           </div>
@@ -1435,13 +1666,22 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
             </button>
             {recurringSeries.length > 0 && (
               <>
-                {role === 'Admin' && <label>
-                  Lọc theo bác sĩ
-                  <select value={seriesPractitionerFilter} onChange={(event) => setSeriesPractitionerFilter(event.currentTarget.value)}>
-                    <option value="">Tất cả bác sĩ</option>
-                    {practitioners.map((practitioner) => <option key={practitioner.id} value={practitioner.id}>{personName(practitioner)}</option>)}
-                  </select>
-                </label>}
+                {role === 'Admin' && (
+                  <label>
+                    Lọc theo bác sĩ
+                    <select
+                      value={seriesPractitionerFilter}
+                      onChange={(event) => setSeriesPractitionerFilter(event.currentTarget.value)}
+                    >
+                      <option value="">Tất cả bác sĩ</option>
+                      {practitioners.map((practitioner) => (
+                        <option key={practitioner.id} value={practitioner.id}>
+                          {personName(practitioner)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Quy tắc lịch lặp
                   <select
@@ -1449,21 +1689,44 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
                     onChange={(event) => setSelectedRecurringSeriesId(event.currentTarget.value)}
                   >
                     {displayedRecurringSeries.map((series) => {
-                      const practitionerRef = series.schedule.actor?.find((actor) => actor.reference?.startsWith('Practitioner/'))?.reference;
+                      const practitionerRef = series.schedule.actor?.find((actor) =>
+                        actor.reference?.startsWith('Practitioner/')
+                      )?.reference;
                       const practitioner = practitioners.find((item) => `Practitioner/${item.id}` === practitionerRef);
                       const nextStart = series.nextStart
-                        ? new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: series.timeZone }).format(new Date(series.nextStart))
+                        ? new Intl.DateTimeFormat('vi-VN', {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                            timeZone: series.timeZone,
+                          }).format(new Date(series.nextStart))
                         : `${series.startDate} ${series.startTime}`;
-                      return <option key={series.id} value={series.id}>{
-                        `${practitioner ? personName(practitioner) : practitionerRef ?? 'Bác sĩ'} · ${nextStart} · ${series.timeZone} · ${series.freeSlotCount} Slot trống`
-                      }</option>;
+                      return (
+                        <option
+                          key={series.id}
+                          value={series.id}
+                        >{`${practitioner ? personName(practitioner) : (practitionerRef ?? 'Bác sĩ')} · ${nextStart} · ${series.timeZone} · ${series.freeSlotCount} Slot trống`}</option>
+                      );
                     })}
                   </select>
                 </label>
-                <button className="button" type="button" disabled={busy || !selectedRecurringSeries} onClick={cancelCreatedRecurringSeries}>
+                <button
+                  className="button"
+                  type="button"
+                  disabled={busy || !selectedRecurringSeries}
+                  onClick={cancelCreatedRecurringSeries}
+                >
                   Ngừng quy tắc và Slot trống
                 </button>
-                {editRecurringSeries && <button className="button" type="button" disabled={busy} onClick={() => setEditRecurringSeries(false)}>Bỏ chỉnh sửa</button>}
+                {editRecurringSeries && (
+                  <button
+                    className="button"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setEditRecurringSeries(false)}
+                  >
+                    Bỏ chỉnh sửa
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -1472,20 +1735,30 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
       {staff && schedules.some((schedule) => schedule.active !== false) && (
         <form className="panel editor" onSubmit={deactivateSchedule}>
           <h2>Tắt Schedule</h2>
-          <p className="muted">Các Slot còn trống trong tương lai được ngừng cùng lúc; lịch hẹn đã đặt vẫn giữ nguyên.</p>
+          <p className="muted">
+            Các Slot còn trống trong tương lai được ngừng cùng lúc; lịch hẹn đã đặt vẫn giữ nguyên.
+          </p>
           <div className="form-grid">
             <label>
               Schedule đang hoạt động
               <select name="scheduleToDeactivate" required defaultValue="">
-                <option value="" disabled>Chọn Schedule</option>
-                {schedules.filter((schedule) => schedule.active !== false).map((schedule) => (
-                  <option key={schedule.id} value={schedule.id}>{schedule.actor?.map((actor) => actor.display ?? actor.reference).join(', ') || schedule.id}</option>
-                ))}
+                <option value="" disabled>
+                  Chọn Schedule
+                </option>
+                {schedules
+                  .filter((schedule) => schedule.active !== false)
+                  .map((schedule) => (
+                    <option key={schedule.id} value={schedule.id}>
+                      {schedule.actor?.map((actor) => actor.display ?? actor.reference).join(', ') || schedule.id}
+                    </option>
+                  ))}
               </select>
             </label>
           </div>
           <div className="form-actions">
-            <button className="button" disabled={busy}>{busy ? 'Đang lưu…' : 'Tắt Schedule'}</button>
+            <button className="button" disabled={busy}>
+              {busy ? 'Đang lưu…' : 'Tắt Schedule'}
+            </button>
           </div>
         </form>
       )}
@@ -1495,7 +1768,11 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
             <h2>{patientProfile ? 'Lịch hẹn của tôi' : 'Lịch hẹn trong hệ thống'}</h2>
             <p className="muted">Dữ liệu được lọc theo quyền trên FHIR API.</p>
           </div>
-          <span className="pill">{staff ? `${appointments.filter((appointment) => appointment.status === 'waitlist').length} yêu cầu chờ` : 'FHIR Appointment'}</span>
+          <span className="pill">
+            {staff
+              ? `${appointments.filter((appointment) => appointment.status === 'waitlist').length} yêu cầu chờ`
+              : 'FHIR Appointment'}
+          </span>
         </div>
         {appointments.length ? (
           <div className="table-wrap">
@@ -1524,40 +1801,76 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
                   const waitlistServiceReference = appointment.participant?.find((participant) =>
                     participant.actor?.reference?.startsWith('HealthcareService/')
                   )?.actor?.reference;
-                  const waitlistService = hospitalServices.find((service) => `HealthcareService/${service.id}` === waitlistServiceReference);
-                  const waitlistPractitioners = new Set(practitionerRoles
-                    .filter((practitionerRole) => practitionerRole.active !== false &&
-                      practitionerRole.organization?.reference === waitlistService?.providedBy?.reference &&
-                      practitionerRole.healthcareService?.some((reference) => reference.reference === waitlistServiceReference))
-                    .map((practitionerRole) => practitionerRole.practitioner?.reference)
-                    .filter((reference): reference is string => Boolean(reference)));
-                  const waitlistSlots = waitlistService && waitlistService.active !== false
-                    ? availableSlots.filter(({ slot, practitionerReference }) => waitlistPractitioners.has(practitionerReference) && slotMatchesWaitlistPreference(appointment, slot))
-                    : [];
+                  const waitlistService = hospitalServices.find(
+                    (service) => `HealthcareService/${service.id}` === waitlistServiceReference
+                  );
+                  const waitlistPractitioners = new Set(
+                    practitionerRoles
+                      .filter(
+                        (practitionerRole) =>
+                          practitionerRole.active !== false &&
+                          practitionerRole.organization?.reference === waitlistService?.providedBy?.reference &&
+                          practitionerRole.healthcareService?.some(
+                            (reference) => reference.reference === waitlistServiceReference
+                          )
+                      )
+                      .map((practitionerRole) => practitionerRole.practitioner?.reference)
+                      .filter((reference): reference is string => Boolean(reference))
+                  );
+                  const waitlistSlots =
+                    waitlistService && waitlistService.active !== false
+                      ? availableSlots.filter(
+                          ({ slot, practitionerReference }) =>
+                            waitlistPractitioners.has(practitionerReference) &&
+                            slotMatchesWaitlistPreference(appointment, slot)
+                        )
+                      : [];
                   const isUnscheduledWaitlist = appointment.status === 'waitlist' && !appointment.start;
-                  const waitlistPreference = appointment.extension?.find((extension) => extension.url === WAITLIST_PREFERENCE_URL);
-                  const waitlistStartDate = waitlistPreference?.extension?.find((extension) => extension.url === 'start-date')?.valueDate;
-                  const waitlistEndDate = waitlistPreference?.extension?.find((extension) => extension.url === 'end-date')?.valueDate;
-                  const waitlistTimezone = waitlistPreference?.extension?.find((extension) => extension.url === 'timezone')?.valueString;
-                  const waitlistPreferenceLabel = waitlistStartDate && waitlistEndDate
-                    ? `Ngày mong muốn: ${waitlistStartDate} – ${waitlistEndDate} (${waitlistTimezone})`
-                    : undefined;
+                  const waitlistPreference = appointment.extension?.find(
+                    (extension) => extension.url === WAITLIST_PREFERENCE_URL
+                  );
+                  const waitlistStartDate = waitlistPreference?.extension?.find(
+                    (extension) => extension.url === 'start-date'
+                  )?.valueDate;
+                  const waitlistEndDate = waitlistPreference?.extension?.find(
+                    (extension) => extension.url === 'end-date'
+                  )?.valueDate;
+                  const waitlistTimezone = waitlistPreference?.extension?.find(
+                    (extension) => extension.url === 'timezone'
+                  )?.valueString;
+                  const waitlistPreferenceLabel =
+                    waitlistStartDate && waitlistEndDate
+                      ? `Ngày mong muốn: ${waitlistStartDate} – ${waitlistEndDate} (${waitlistTimezone})`
+                      : undefined;
                   const canCancel =
                     (!staff && appointment.status === 'waitlist' && !appointment.start) ||
                     (staff && role === 'Admin' && isUnscheduledWaitlist) ||
                     (['proposed', 'pending', 'booked', 'waitlist'].includes(appointment.status ?? '') &&
-                      !!appointment.start && new Date(appointment.start) > new Date());
+                      !!appointment.start &&
+                      new Date(appointment.start) > new Date());
                   const canRecordOutcome =
-                    ['proposed', 'pending', 'booked', 'arrived', 'checked-in', 'waitlist'].includes(appointment.status ?? '') &&
-                    !!appointment.start && new Date(appointment.start) <= new Date();
-                  const checkInStart = appointment.start ? new Date(appointment.start).getTime() - 4 * 60 * 60 * 1000 : Number.NaN;
+                    ['proposed', 'pending', 'booked', 'arrived', 'checked-in', 'waitlist'].includes(
+                      appointment.status ?? ''
+                    ) &&
+                    !!appointment.start &&
+                    new Date(appointment.start) <= new Date();
+                  const checkInStart = appointment.start
+                    ? new Date(appointment.start).getTime() - 4 * 60 * 60 * 1000
+                    : Number.NaN;
                   const checkInEnd = appointment.end
                     ? new Date(appointment.end).getTime()
-                    : appointment.start ? new Date(appointment.start).getTime() + 60 * 60 * 1000 : Number.NaN;
+                    : appointment.start
+                      ? new Date(appointment.start).getTime() + 60 * 60 * 1000
+                      : Number.NaN;
                   const canCheckIn =
-                    staff && ['booked', 'pending', 'waitlist'].includes(appointment.status ?? '') &&
-                    Date.now() >= checkInStart && Date.now() <= checkInEnd;
-                  const canStartEncounter = staff && ['arrived', 'fulfilled'].includes(appointment.status ?? '') && !!patientRef &&
+                    staff &&
+                    ['booked', 'pending', 'waitlist'].includes(appointment.status ?? '') &&
+                    Date.now() >= checkInStart &&
+                    Date.now() <= checkInEnd;
+                  const canStartEncounter =
+                    staff &&
+                    ['arrived', 'fulfilled'].includes(appointment.status ?? '') &&
+                    !!patientRef &&
                     (role === 'Admin' || practitionerRef === `Practitioner/${profile.id}`);
                   return (
                     <tr key={appointment.id} data-resource-id={appointment.id}>
@@ -1577,7 +1890,14 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
                       </td>
                       <td>{practitioner ? personName(practitioner) : practitionerRef ? 'Bác sĩ' : '—'}</td>
                       <td>
-                        {[appointment.serviceType?.map((item) => item.text ?? item.coding?.[0]?.display).filter(Boolean).join(', '), waitlistPreferenceLabel, appointment.description]
+                        {[
+                          appointment.serviceType
+                            ?.map((item) => item.text ?? item.coding?.[0]?.display)
+                            .filter(Boolean)
+                            .join(', '),
+                          waitlistPreferenceLabel,
+                          appointment.description,
+                        ]
                           .filter(Boolean)
                           .join(' · ') || '—'}
                       </td>
@@ -1585,99 +1905,165 @@ function AppointmentPage({ role, profile }: { role: HospitalRole; profile: Patie
                         <span className="pill">{appointment.status}</span>
                       </td>
                       <td>
-                        {[appointment.comment, appointment.note?.map((item) => item.text).filter(Boolean).join(' · ')]
+                        {[
+                          appointment.comment,
+                          getAuditNotes(appointment)
+                            .map((item) => item.text)
+                            .filter(Boolean)
+                            .join(' · '),
+                        ]
                           .filter(Boolean)
                           .join(' · ') || '—'}
                       </td>
                       <td>
-                          {canStartEncounter && (
-                            <button className="button primary" disabled={busy} onClick={() => void startEncounter(appointment, patientRef)}>
-                              {busy ? 'Đang mở…' : 'Mở lần khám'}
-                            </button>
-                          )}
-                          {isUnscheduledWaitlist && staff && (
-                            <details>
-                              <summary>Ghép lịch chờ</summary>
-                              <form className="editor" onSubmit={(event) => void offerWaitlistAppointment(appointment, event)}>
-                                <label>Slot còn trống · {waitlistService?.name ?? 'Dịch vụ'}
-                                  <select name="waitlistSlot" required defaultValue="">
-                                    <option value="" disabled>Chọn thời gian và bác sĩ</option>
-                                    {waitlistSlots.map(({ slot, practitionerReference }) => {
-                                      const provider = practitioners.find((item) => `Practitioner/${item.id}` === practitionerReference);
-                                      return <option key={slot.id} value={slot.id}>{new Date(slot.start!).toLocaleString('vi-VN')} · {provider ? personName(provider) : 'Bác sĩ'}</option>;
-                                    })}
-                                  </select>
-                                </label>
-                                {waitlistSlots.length === 0 && <p className="muted">Chưa có Slot phù hợp ngày mong muốn và bác sĩ được phân công cho dịch vụ này.</p>}
-                                <button className="button primary" disabled={busy || waitlistSlots.length === 0}>Xác nhận ghép lịch</button>
-                              </form>
-                            </details>
-                          )}
-                          {canCheckIn && (
-                            <details>
-                              <summary>Check-in</summary>
-                              <form className="editor" onSubmit={(event) => void checkInAppointment(appointment, event)}>
-                                <label>Ghi chú lịch hẹn (bệnh nhân có thể xem)
-                                  <textarea name="checkInNote" maxLength={500} rows={2} />
-                                </label>
-                                <button className="button primary" disabled={busy}>Xác nhận đã đến</button>
-                              </form>
-                            </details>
-                          )}
-                          {canCancel && !staff && (
-                            <button className="button secondary" disabled={busy} onClick={() => void cancelAppointment(appointment)}>
-                              Hủy lịch của tôi
-                            </button>
-                          )}
-                          {canCancel && staff && (
-                            <details>
-                              <summary>Hủy lịch</summary>
-                              <form className="editor" onSubmit={(event) => void submitStaffCancellation(appointment, event)}>
-                                <label>Lý do hủy (bắt buộc)
-                                  <textarea name="staffCancellationReason" required maxLength={500} rows={2} />
-                                </label>
-                                <button className="button secondary" disabled={busy}>{busy ? 'Đang hủy…' : 'Xác nhận hủy'}</button>
-                              </form>
-                            </details>
-                          )}
-                          {!staff && canCancel && !isUnscheduledWaitlist && (
-                            <details>
-                              <summary>Đổi lịch</summary>
-                              <form className="editor" onSubmit={(event) => void rescheduleAppointment(appointment, event)}>
-                                <label>
-                                  Khung giờ mới
-                                  <select name="replacementSlot" required defaultValue="">
-                                    <option value="" disabled>Chọn khung giờ</option>
-                                    {availableSlots.map(({ slot, practitionerReference }) => {
-                                      const provider = practitioners.find((item) => `Practitioner/${item.id}` === practitionerReference);
-                                      return (
-                                        <option key={slot.id} value={slot.id}>
-                                          {new Date(slot.start!).toLocaleString('vi-VN')} · {provider ? personName(provider) : 'Bác sĩ'}
-                                        </option>
-                                      );
-                                    })}
-                                  </select>
-                                </label>
-                                <button className="button" disabled={busy || availableSlots.length === 0}>
-                                  {busy ? 'Đang đổi…' : 'Xác nhận đổi lịch'}
-                                </button>
-                              </form>
-                            </details>
-                          )}
-                          {staff && canRecordOutcome && <details>
-                            <summary>Ghi nhận kết quả</summary>
-                            <form className="editor" onSubmit={(event) => void recordAppointmentOutcome(appointment, event)}>
-                              <label>Kết quả
-                                <select name="appointmentOutcome" defaultValue="fulfilled">
-                                  <option value="fulfilled">Đã hoàn tất</option>
-                                  <option value="noshow" disabled={!!appointment.end && new Date(appointment.end) > new Date()}>Bệnh nhân không đến</option>
+                        {canStartEncounter && (
+                          <button
+                            className="button primary"
+                            disabled={busy}
+                            onClick={() => void startEncounter(appointment, patientRef)}
+                          >
+                            {busy ? 'Đang mở…' : 'Mở lần khám'}
+                          </button>
+                        )}
+                        {isUnscheduledWaitlist && staff && (
+                          <details>
+                            <summary>Ghép lịch chờ</summary>
+                            <form
+                              className="editor"
+                              onSubmit={(event) => void offerWaitlistAppointment(appointment, event)}
+                            >
+                              <label>
+                                Slot còn trống · {waitlistService?.name ?? 'Dịch vụ'}
+                                <select name="waitlistSlot" required defaultValue="">
+                                  <option value="" disabled>
+                                    Chọn thời gian và bác sĩ
+                                  </option>
+                                  {waitlistSlots.map(({ slot, practitionerReference }) => {
+                                    const provider = practitioners.find(
+                                      (item) => `Practitioner/${item.id}` === practitionerReference
+                                    );
+                                    return (
+                                      <option key={slot.id} value={slot.id}>
+                                        {new Date(slot.start!).toLocaleString('vi-VN')} ·{' '}
+                                        {provider ? personName(provider) : 'Bác sĩ'}
+                                      </option>
+                                    );
+                                  })}
                                 </select>
                               </label>
-                              <label>Lý do/ghi chú<textarea name="appointmentOutcomeReason" maxLength={500} rows={2} required /></label>
-                              <button className="button" disabled={busy}>Lưu kết quả</button>
+                              {waitlistSlots.length === 0 && (
+                                <p className="muted">
+                                  Chưa có Slot phù hợp ngày mong muốn và bác sĩ được phân công cho dịch vụ này.
+                                </p>
+                              )}
+                              <button className="button primary" disabled={busy || waitlistSlots.length === 0}>
+                                Xác nhận ghép lịch
+                              </button>
                             </form>
-                          </details>}
-                        </td>
+                          </details>
+                        )}
+                        {canCheckIn && (
+                          <details>
+                            <summary>Check-in</summary>
+                            <form className="editor" onSubmit={(event) => void checkInAppointment(appointment, event)}>
+                              <label>
+                                Ghi chú lịch hẹn (bệnh nhân có thể xem)
+                                <textarea name="checkInNote" maxLength={500} rows={2} />
+                              </label>
+                              <button className="button primary" disabled={busy}>
+                                Xác nhận đã đến
+                              </button>
+                            </form>
+                          </details>
+                        )}
+                        {canCancel && !staff && (
+                          <button
+                            className="button secondary"
+                            disabled={busy}
+                            onClick={() => void cancelAppointment(appointment)}
+                          >
+                            Hủy lịch của tôi
+                          </button>
+                        )}
+                        {canCancel && staff && (
+                          <details>
+                            <summary>Hủy lịch</summary>
+                            <form
+                              className="editor"
+                              onSubmit={(event) => void submitStaffCancellation(appointment, event)}
+                            >
+                              <label>
+                                Lý do hủy (bắt buộc)
+                                <textarea name="staffCancellationReason" required maxLength={500} rows={2} />
+                              </label>
+                              <button className="button secondary" disabled={busy}>
+                                {busy ? 'Đang hủy…' : 'Xác nhận hủy'}
+                              </button>
+                            </form>
+                          </details>
+                        )}
+                        {!staff && canCancel && !isUnscheduledWaitlist && (
+                          <details>
+                            <summary>Đổi lịch</summary>
+                            <form
+                              className="editor"
+                              onSubmit={(event) => void rescheduleAppointment(appointment, event)}
+                            >
+                              <label>
+                                Khung giờ mới
+                                <select name="replacementSlot" required defaultValue="">
+                                  <option value="" disabled>
+                                    Chọn khung giờ
+                                  </option>
+                                  {availableSlots.map(({ slot, practitionerReference }) => {
+                                    const provider = practitioners.find(
+                                      (item) => `Practitioner/${item.id}` === practitionerReference
+                                    );
+                                    return (
+                                      <option key={slot.id} value={slot.id}>
+                                        {new Date(slot.start!).toLocaleString('vi-VN')} ·{' '}
+                                        {provider ? personName(provider) : 'Bác sĩ'}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+                              </label>
+                              <button className="button" disabled={busy || availableSlots.length === 0}>
+                                {busy ? 'Đang đổi…' : 'Xác nhận đổi lịch'}
+                              </button>
+                            </form>
+                          </details>
+                        )}
+                        {staff && canRecordOutcome && (
+                          <details>
+                            <summary>Ghi nhận kết quả</summary>
+                            <form
+                              className="editor"
+                              onSubmit={(event) => void recordAppointmentOutcome(appointment, event)}
+                            >
+                              <label>
+                                Kết quả
+                                <select name="appointmentOutcome" defaultValue="fulfilled">
+                                  <option value="fulfilled">Đã hoàn tất</option>
+                                  <option
+                                    value="noshow"
+                                    disabled={!!appointment.end && new Date(appointment.end) > new Date()}
+                                  >
+                                    Bệnh nhân không đến
+                                  </option>
+                                </select>
+                              </label>
+                              <label>
+                                Lý do/ghi chú
+                                <textarea name="appointmentOutcomeReason" maxLength={500} rows={2} required />
+                              </label>
+                              <button className="button" disabled={busy}>
+                                Lưu kết quả
+                              </button>
+                            </form>
+                          </details>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -1848,7 +2234,8 @@ function PersonDetails({ type }: { type: 'Patient' | 'Practitioner' }) {
       setError(e);
     }
   }
-  const canEdit = role === 'Admin' || (type === 'Patient' && (role === 'Doctor' || (role === 'Patient' && id === profile?.id)));
+  const canEdit =
+    role === 'Admin' || (type === 'Patient' && (role === 'Doctor' || (role === 'Patient' && id === profile?.id)));
   return (
     <>
       <PageTitle
@@ -1929,11 +2316,11 @@ function PersonEditor({ type }: { type: 'Patient' | 'Practitioner' }) {
     setBusy(true);
     setError(undefined);
     const telecom = [
-        { system: 'phone', value: String(data.get('phone')) },
-        { system: 'email', value: String(data.get('email')) },
-      ].filter((t) => t.value);
+      { system: 'phone', value: String(data.get('phone')) },
+      { system: 'email', value: String(data.get('email')) },
+    ].filter((t) => t.value);
     const address = [{ text: String(data.get('address')) }];
-    const existingTelecom = person.resourceType === 'Patient' ? person.telecom ?? [] : [];
+    const existingTelecom = person.resourceType === 'Patient' ? (person.telecom ?? []) : [];
     const selfTelecom = [
       ...existingTelecom.filter((contact) => contact.system !== 'phone' && contact.system !== 'email'),
       ...(['phone', 'email'] as const).flatMap((system) => {
@@ -1942,28 +2329,36 @@ function PersonEditor({ type }: { type: 'Patient' | 'Practitioner' }) {
         return value ? [{ ...existing[0], system, value }, ...existing.slice(1)] : existing.slice(1);
       }),
     ];
-    const existingAddresses = person.resourceType === 'Patient' ? person.address ?? [] : [];
+    const existingAddresses = person.resourceType === 'Patient' ? (person.address ?? []) : [];
     const addressText = String(data.get('address')).trim();
     const selfAddress = addressText
       ? [{ ...(existingAddresses[0] ?? {}), text: addressText }, ...existingAddresses.slice(1)]
       : existingAddresses.slice(1);
     const resource = isPatientSelf
-      ? { ...person, telecom: selfTelecom, address: selfAddress } as Patient | Practitioner
-      : {
-        ...person,
-        name: [{ family: String(data.get('family')).trim(), given: [String(data.get('given')).trim()] }],
-        gender: String(data.get('gender')) || undefined,
-        birthDate: String(data.get('birthDate')) || undefined,
-        telecom,
-        address,
-        active: data.get('active') === 'on',
-        ...(type === 'Patient' && isAdmin ? {
-        generalPractitioner: [
-          ...(person.resourceType === 'Patient' ? person.generalPractitioner?.filter((reference) => !reference.reference?.startsWith('Practitioner/')) ?? [] : []),
-          ...(data.get('generalPractitioner') ? [{ reference: `Practitioner/${String(data.get('generalPractitioner'))}` }] : []),
-        ],
-        } : {}),
-      } as Patient | Practitioner;
+      ? ({ ...person, telecom: selfTelecom, address: selfAddress } as Patient | Practitioner)
+      : ({
+          ...person,
+          name: [{ family: String(data.get('family')).trim(), given: [String(data.get('given')).trim()] }],
+          gender: String(data.get('gender')) || undefined,
+          birthDate: String(data.get('birthDate')) || undefined,
+          telecom,
+          address,
+          active: data.get('active') === 'on',
+          ...(type === 'Patient' && isAdmin
+            ? {
+                generalPractitioner: [
+                  ...(person.resourceType === 'Patient'
+                    ? (person.generalPractitioner?.filter(
+                        (reference) => !reference.reference?.startsWith('Practitioner/')
+                      ) ?? [])
+                    : []),
+                  ...(data.get('generalPractitioner')
+                    ? [{ reference: `Practitioner/${String(data.get('generalPractitioner'))}` }]
+                    : []),
+                ],
+              }
+            : {}),
+        } as Patient | Practitioner);
     try {
       const result = resource.id ? await client.updateResource(resource) : await client.createResource(resource);
       navigate(`${base}/${result.id}`);
@@ -1977,8 +2372,16 @@ function PersonEditor({ type }: { type: 'Patient' | 'Practitioner' }) {
     <>
       <PageTitle
         eyebrow="PERSON RECORD"
-        title={isPatientSelf ? 'Cập nhật thông tin liên hệ' : `${id ? 'Chỉnh sửa' : 'Thêm'} ${type === 'Patient' ? 'bệnh nhân' : 'bác sĩ'}`}
-        description={isPatientSelf ? 'Cập nhật điện thoại, email liên hệ và địa chỉ. Email đăng nhập không thay đổi.' : 'Thông tin được kiểm tra và lưu trực tiếp qua FHIR API.'}
+        title={
+          isPatientSelf
+            ? 'Cập nhật thông tin liên hệ'
+            : `${id ? 'Chỉnh sửa' : 'Thêm'} ${type === 'Patient' ? 'bệnh nhân' : 'bác sĩ'}`
+        }
+        description={
+          isPatientSelf
+            ? 'Cập nhật điện thoại, email liên hệ và địa chỉ. Email đăng nhập không thay đổi.'
+            : 'Thông tin được kiểm tra và lưu trực tiếp qua FHIR API.'
+        }
       />
       <ErrorMessage error={error} />
       {person && (
@@ -1986,11 +2389,23 @@ function PersonEditor({ type }: { type: 'Patient' | 'Practitioner' }) {
           <div className="form-grid">
             <label>
               Họ
-              <input name="family" required={!isPatientSelf} maxLength={100} readOnly={isPatientSelf} defaultValue={person.name?.[0]?.family} />
+              <input
+                name="family"
+                required={!isPatientSelf}
+                maxLength={100}
+                readOnly={isPatientSelf}
+                defaultValue={person.name?.[0]?.family}
+              />
             </label>
             <label>
               Tên
-              <input name="given" required={!isPatientSelf} maxLength={100} readOnly={isPatientSelf} defaultValue={person.name?.[0]?.given?.join(' ')} />
+              <input
+                name="given"
+                required={!isPatientSelf}
+                maxLength={100}
+                readOnly={isPatientSelf}
+                defaultValue={person.name?.[0]?.given?.join(' ')}
+              />
             </label>
             <label>
               Ngày sinh
@@ -2029,25 +2444,48 @@ function PersonEditor({ type }: { type: 'Patient' | 'Practitioner' }) {
                 defaultValue={person.telecom?.find((t) => t.system === 'email')?.value}
               />
             </label>
-            {type === 'Patient' && isAdmin && <label>
-              Bác sĩ phụ trách
-              <select
-                name="generalPractitioner"
-                defaultValue={person.generalPractitioner?.find((reference) => reference.reference?.startsWith('Practitioner/'))?.reference?.slice('Practitioner/'.length) ?? ''}
-              >
-                <option value="">Chưa phân công</option>
-                {practitioners.map((practitioner) => (
-                  <option key={practitioner.id} value={practitioner.id}>{personName(practitioner)}{practitioner.active === false ? ' · Ngừng hoạt động' : ''}</option>
-                ))}
-              </select>
-              <small className="muted">Patient chưa được phân công chỉ hiển thị với Admin và chính bệnh nhân.</small>
-            </label>}
+            {type === 'Patient' && isAdmin && (
+              <label>
+                Bác sĩ phụ trách
+                <select
+                  name="generalPractitioner"
+                  defaultValue={
+                    (person.resourceType === 'Patient' ? person.generalPractitioner : undefined)
+                      ?.find((reference) => reference.reference?.startsWith('Practitioner/'))
+                      ?.reference?.slice('Practitioner/'.length) ?? ''
+                  }
+                >
+                  <option value="">Chưa phân công</option>
+                  {practitioners.map((practitioner) => (
+                    <option key={practitioner.id} value={practitioner.id}>
+                      {personName(practitioner)}
+                      {practitioner.active === false ? ' · Ngừng hoạt động' : ''}
+                    </option>
+                  ))}
+                </select>
+                <small className="muted">Patient chưa được phân công chỉ hiển thị với Admin và chính bệnh nhân.</small>
+              </label>
+            )}
             <label className="full-width">
               Địa chỉ
               <input
                 name="address"
                 maxLength={300}
-                defaultValue={person.address?.[0]?.text ?? (isPatientSelf ? [...(person.address?.[0]?.line ?? []), person.address?.[0]?.city, person.address?.[0]?.district, person.address?.[0]?.state, person.address?.[0]?.postalCode, person.address?.[0]?.country].filter(Boolean).join(', ') : undefined)}
+                defaultValue={
+                  person.address?.[0]?.text ??
+                  (isPatientSelf
+                    ? [
+                        ...(person.address?.[0]?.line ?? []),
+                        person.address?.[0]?.city,
+                        person.address?.[0]?.district,
+                        person.address?.[0]?.state,
+                        person.address?.[0]?.postalCode,
+                        person.address?.[0]?.country,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')
+                    : undefined)
+                }
               />
             </label>
           </div>
@@ -2200,7 +2638,11 @@ function Users() {
         </div>
         <label className="directory-search">
           Tìm tên hoặc email
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tên, họ hoặc email đăng nhập" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Tên, họ hoặc email đăng nhập"
+          />
         </label>
         {loading && <p className="empty">Đang tải thành viên…</p>}
         <div className="table-wrap">
@@ -2234,7 +2676,11 @@ function Users() {
                       {member.profile.reference?.startsWith('Practitioner/') &&
                         member.id !== client.getProjectMembership()?.id &&
                         member.active !== false && (
-                          <button className="text-button" disabled={busy} onClick={() => void setAdmin(member, !member.admin)}>
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => void setAdmin(member, !member.admin)}
+                          >
                             {member.admin ? 'Chuyển về Doctor' : 'Cấp quyền Admin'}
                           </button>
                         )}

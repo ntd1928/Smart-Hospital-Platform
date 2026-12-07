@@ -1,5 +1,14 @@
 import { Operator, createReference } from '@medplum/core';
-import type { Appointment, Patient, Practitioner, Project, ProjectMembership, Schedule, Slot, User } from '@medplum/fhirtypes';
+import type {
+  Appointment,
+  Patient,
+  Practitioner,
+  Project,
+  ProjectMembership,
+  Schedule,
+  Slot,
+  User,
+} from '@medplum/fhirtypes';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { initAppServices, shutdownApp } from '../packages/server/src/app';

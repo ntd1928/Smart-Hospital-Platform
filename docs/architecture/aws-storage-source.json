@@ -21,8 +21,8 @@
       "sourcePath": "packages/server/src/storage/routes.ts",
       "integratedPath": "packages/server/src/storage/routes.ts",
       "sourceSha256": "0f4beb7304a754a8897f5e8abf511bc2d3a99fc9cc6f104aa20e4c1509783190",
-      "integratedSha256": "cde9ae8d01e7b9cc0e8dbee527bd31af41314ab8d5e8b00b4a19c020d4f0a08b",
-      "status": "Imported from Medplum 5.2.14 and adapted to load the requested Binary version for versioned signed URLs."
+      "integratedSha256": "6c7b69cba143135a817e9864b96dd7d086d66ea529ef1649236f1779d35a50b5",
+      "status": "Imported from Medplum 5.2.14 and adapted to load the requested Binary version for versioned signed URLs; the version route parameter is normalized to a single value."
     }
   ]
 }

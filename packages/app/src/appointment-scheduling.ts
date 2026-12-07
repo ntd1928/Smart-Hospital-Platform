@@ -53,14 +53,24 @@ function localDateTimeInZone(
   const target = Date.UTC(year, month - 1, day, hour, minute);
   let timestamp = target;
   for (let attempt = 0; attempt < 4; attempt++) {
-    const fields = Object.fromEntries(formatter.formatToParts(new Date(timestamp)).map((part) => [part.type, Number(part.value)]));
+    const fields = Object.fromEntries(
+      formatter.formatToParts(new Date(timestamp)).map((part) => [part.type, Number(part.value)])
+    );
     const localAsUtc = Date.UTC(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute);
     const difference = target - localAsUtc;
     if (difference === 0) break;
     timestamp += difference;
   }
-  const fields = Object.fromEntries(formatter.formatToParts(new Date(timestamp)).map((part) => [part.type, Number(part.value)]));
-  if (fields.year !== year || fields.month !== month || fields.day !== day || fields.hour !== hour || fields.minute !== minute) {
+  const fields = Object.fromEntries(
+    formatter.formatToParts(new Date(timestamp)).map((part) => [part.type, Number(part.value)])
+  );
+  if (
+    fields.year !== year ||
+    fields.month !== month ||
+    fields.day !== day ||
+    fields.hour !== hour ||
+    fields.minute !== minute
+  ) {
     return undefined;
   }
   return new Date(timestamp);
@@ -85,7 +95,9 @@ export function expandRecurringSlotIntervals(input: RecurringSlotInput): SlotInt
   const endHour = Number(endTimeMatch[1]);
   const endMinute = Number(endTimeMatch[2]);
   if (startHour > 23 || endHour > 23 || startMinute > 59 || endMinute > 59) return [];
-  const selectedWeekdays = new Set(weekdays.filter((weekday) => Number.isInteger(weekday) && weekday >= 0 && weekday <= 6));
+  const selectedWeekdays = new Set(
+    weekdays.filter((weekday) => Number.isInteger(weekday) && weekday >= 0 && weekday <= 6)
+  );
   if (selectedWeekdays.size === 0) return [];
   let formatter: Intl.DateTimeFormat;
   try {
@@ -151,7 +163,9 @@ export function removeIntervalsConflictingWithSlots(
     const intervalStart = start.getTime();
     const intervalEnd = end.getTime();
     if (!Number.isFinite(intervalStart) || !Number.isFinite(intervalEnd) || intervalEnd <= intervalStart) return false;
-    return !occupied.some((existing) => intervalStart < existing.end.getTime() && existing.start.getTime() < intervalEnd);
+    return !occupied.some(
+      (existing) => intervalStart < existing.end.getTime() && existing.start.getTime() < intervalEnd
+    );
   });
 }
 
@@ -166,10 +180,12 @@ export function findAvailableSlots(slots: Slot[], schedules: Schedule[], practit
     }
     const schedule = schedulesByReference.get(slot.schedule?.reference ?? '');
     if (!schedule || schedule.active === false) return [];
-    const practitionerReference = schedule.actor?.find((actor) => actor.reference?.startsWith('Practitioner/'))
-      ?.reference;
+    const practitionerReference = schedule.actor?.find((actor) =>
+      actor.reference?.startsWith('Practitioner/')
+    )?.reference;
     const practitionerResourceId = practitionerReference?.slice('Practitioner/'.length);
     if (
+      !practitionerReference ||
       !practitionerResourceId ||
       practitionerResourceId.includes('/') ||
       (practitionerId && practitionerReference !== `Practitioner/${practitionerId}`)

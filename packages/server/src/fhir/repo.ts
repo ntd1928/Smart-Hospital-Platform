@@ -1016,7 +1016,10 @@ export class Repository extends FhirRepository implements Disposable {
     }
   }
 
-  private async withProjectMembershipWrite<TResult>(resource: Resource, callback: (repo: this) => Promise<TResult>): Promise<TResult> {
+  private async withProjectMembershipWrite<TResult>(
+    resource: Resource,
+    callback: (repo: this) => Promise<TResult>
+  ): Promise<TResult> {
     const run = async (repo: this): Promise<TResult> => {
       const membership = resource as ProjectMembership;
       const existing = membership.id
@@ -1027,7 +1030,12 @@ export class Repository extends FhirRepository implements Disposable {
         await repo.executeRawSql(
           'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
           [`${projectId}:ProjectMembership:active-admin`],
-          { resourceTypes: 'ProjectMembership', operation: 'write', mode: DatabaseMode.WRITER, source: 'repo.lockProjectAdmin' }
+          {
+            resourceTypes: 'ProjectMembership',
+            operation: 'write',
+            mode: DatabaseMode.WRITER,
+            source: 'repo.lockProjectAdmin',
+          }
         );
       }
       return callback(repo);
@@ -1044,13 +1052,13 @@ export class Repository extends FhirRepository implements Disposable {
     if (resource.resourceType !== 'ProjectMembership' || !resource.id) return;
     const next = resource as ProjectMembership;
     if (next.admin === true && next.active !== false) return;
-    const current = await this.readResource<ProjectMembership>('ProjectMembership', next.id);
+    const current = await this.readResource<ProjectMembership>('ProjectMembership', resource.id);
     if (current.admin !== true || current.active === false) return;
     const projectId = resolveId(current.project);
     if (!projectId) return;
     let hasOtherActiveAdmin = false;
     await this.processAllResources<ProjectMembership>(
-      { resourceType: 'ProjectMembership', project: `Project/${projectId}` },
+      parseSearchRequest<ProjectMembership>('ProjectMembership', { project: `Project/${projectId}` }),
       async (membership) => {
         if (membership.id !== current.id && membership.admin === true && membership.active !== false) {
           hasOtherActiveAdmin = true;
@@ -1095,7 +1103,9 @@ export class Repository extends FhirRepository implements Disposable {
           existingSlot.end !== slot.end) &&
         (await findAppointmentForSlot(this, slot.id))
       ) {
-        throw new OperationOutcomeError(badRequest('Cannot change the schedule or time of a Slot referenced by an active Appointment.'));
+        throw new OperationOutcomeError(
+          badRequest('Cannot change the schedule or time of a Slot referenced by an active Appointment.')
+        );
       }
     }
     if (scheduleReference?.startsWith('Schedule/')) {
@@ -1112,7 +1122,9 @@ export class Repository extends FhirRepository implements Disposable {
         throw new OperationOutcomeError(badRequest('Cannot create or update a Slot in an inactive Schedule.'));
       }
       if (!schedule.actor?.some((actor) => actor.reference?.startsWith('Practitioner/'))) {
-        throw new OperationOutcomeError(badRequest('Schedule must reference a Practitioner before it can contain Slots.'));
+        throw new OperationOutcomeError(
+          badRequest('Schedule must reference a Practitioner before it can contain Slots.')
+        );
       }
       const practitionerReferences = schedule.actor
         .map((actor) => actor.reference)
@@ -1166,31 +1178,29 @@ export class Repository extends FhirRepository implements Disposable {
       return;
     }
     const schedule = resource as Schedule;
-    const current = await this.readResource<Schedule>('Schedule', schedule.id);
+    const current = await this.readResource<Schedule>('Schedule', resource.id);
     const currentActors = (current.actor ?? []).map((actor) => actor.reference ?? '').sort();
     const nextActors = (schedule.actor ?? []).map((actor) => actor.reference ?? '').sort();
     if (current.active === schedule.active && currentActors.join('|') === nextActors.join('|')) return;
 
-    let hasFutureFreeSlot = false;
-    await this.processAllResources<Slot>(
-      {
-        resourceType: 'Slot',
-        schedule: `Schedule/${schedule.id}`,
+    const futureFreeSlot = await this.searchOne<Slot>(
+      parseSearchRequest<Slot>('Slot', {
+        schedule: `Schedule/${resource.id}`,
         status: 'free',
         start: `ge${new Date().toISOString()}`,
-      },
-      async () => {
-        hasFutureFreeSlot = true;
-      }
+      })
     );
-    if (hasFutureFreeSlot) {
+    if (futureFreeSlot) {
       throw new OperationOutcomeError(
         badRequest('Retire future free Slots before changing the Schedule status or Practitioner actors.')
       );
     }
   }
 
-  private async withScheduleWrite<TResult>(resource: Resource, callback: (repo: this) => Promise<TResult>): Promise<TResult> {
+  private async withScheduleWrite<TResult>(
+    resource: Resource,
+    callback: (repo: this) => Promise<TResult>
+  ): Promise<TResult> {
     const run = async (repo: this): Promise<TResult> => {
       await repo.lockSchedule(resource);
       return callback(repo);
@@ -1204,7 +1214,11 @@ export class Repository extends FhirRepository implements Disposable {
   }
 
   private async lockSchedule(resource: Resource): Promise<void> {
-    if (resource.resourceType !== 'Schedule' || !resource.id || !(tryGetRequestContext() instanceof AuthenticatedRequestContext)) {
+    if (
+      resource.resourceType !== 'Schedule' ||
+      !resource.id ||
+      !(tryGetRequestContext() instanceof AuthenticatedRequestContext)
+    ) {
       return;
     }
     const projectId = this.currentProject()?.id;
@@ -1216,7 +1230,10 @@ export class Repository extends FhirRepository implements Disposable {
     );
   }
 
-  private async withSlotWrite<TResult>(resource: Resource, callback: (repo: this) => Promise<TResult>): Promise<TResult> {
+  private async withSlotWrite<TResult>(
+    resource: Resource,
+    callback: (repo: this) => Promise<TResult>
+  ): Promise<TResult> {
     const run = async (repo: this): Promise<TResult> => {
       await repo.lockSlotSchedule(resource);
       return callback(repo);
@@ -1243,11 +1260,12 @@ export class Repository extends FhirRepository implements Disposable {
       }
     }
     for (const lockKey of Array.from(lockKeys).sort()) {
-      await this.executeRawSql(
-        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-        [lockKey],
-        { resourceTypes: 'Slot', operation: 'write', mode: DatabaseMode.WRITER, source: 'repo.lockSlotSchedule' }
-      );
+      await this.executeRawSql('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lockKey], {
+        resourceTypes: 'Slot',
+        operation: 'write',
+        mode: DatabaseMode.WRITER,
+        source: 'repo.lockSlotSchedule',
+      });
     }
   }
 
@@ -1292,16 +1310,12 @@ export class Repository extends FhirRepository implements Disposable {
     const projectId = this.currentProject()?.id;
     if (!projectId) return;
     for (const actor of getAppointmentPractitionerReferences(resource)) {
-      await this.executeRawSql(
-        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-        [`${projectId}:${actor}`],
-        {
-          resourceTypes: 'Appointment',
-          operation: 'write',
-          mode: DatabaseMode.WRITER,
-          source: 'repo.lockAppointmentPractitioner',
-        }
-      );
+      await this.executeRawSql('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`${projectId}:${actor}`], {
+        resourceTypes: 'Appointment',
+        operation: 'write',
+        mode: DatabaseMode.WRITER,
+        source: 'repo.lockAppointmentPractitioner',
+      });
     }
   }
 
@@ -2852,7 +2866,9 @@ export class Repository extends FhirRepository implements Disposable {
     const transactionOptions =
       !options.isolationLevel &&
       !options.serializable &&
-      ['Appointment', 'Slot'].some((resourceType) => normalizeResourceTypes(options.resourceTypes).has(resourceType))
+      (['Appointment', 'Slot'] as const).some((resourceType) =>
+        normalizeResourceTypes(options.resourceTypes).has(resourceType)
+      )
         ? { ...options, serializable: true }
         : options;
     // Resolving up front is what binds the transaction to a shard: BEGIN must be sent to one

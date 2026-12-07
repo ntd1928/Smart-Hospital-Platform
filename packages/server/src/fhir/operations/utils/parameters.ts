@@ -214,7 +214,11 @@ export function parseParametersFromDefinitions(
 export function buildOutputParameters(operation: OperationDefinition, output: object | undefined): Parameters {
   const outputParameters = operation.parameter?.filter((p) => p.use === 'out');
   const param1 = outputParameters?.[0];
-  if (outputParameters?.length === 1 && param1?.name === 'return' && isResource(output, param1.type as ResourceType | undefined)) {
+  if (
+    outputParameters?.length === 1 &&
+    param1?.name === 'return' &&
+    isResource(output, param1.type as ResourceType | undefined)
+  ) {
     // Send Resource as output directly, instead of using Parameters format
     return output as any;
   }
@@ -290,6 +294,10 @@ function makeParameter(param: OperationDefinitionParameter, value: unknown): Par
   }
 
   const type = getParameterType(param);
+  if (type?.length === 1 && isResourceType(type[0]) && isResource(value, type[0] as ResourceType)) {
+    // FHIR carries resource-typed parameters in Parameters.parameter.resource, not value[x]
+    return { name: param.name, resource: value };
+  }
   if (type?.length === 1) {
     return { name: param.name, ['value' + capitalize(type[0])]: value };
   } else if (isTypedValue(value) && value.value !== undefined) {
