@@ -179,123 +179,10 @@ interface StaffCancelParameters {
   reason: string;
 }
 
-// old implementation, keep for reference
-//     name: 'appointment-waitlist',
-//     code: 'waitlist',
-//     parameter: [
-//       param('in', 'service', 'Reference', 1, '1'),
-//       param('in', 'description', 'string', 0, '1'),
-//       param('in', 'preferredStartDate', 'date', 0, '1'),
-//       param('in', 'preferredEndDate', 'date', 0, '1'),
-//       param('in', 'timezone', 'string', 0, '1'),
-//       param('out', 'return', 'Appointment', 1, '1'),
-//     ],
-//   }
-// );
-// 
-// const offerWaitlistOperation = makeOperationDefinition(
-//   { scope: 'type', resource: 'Appointment' },
-//   {
-//     name: 'appointment-offer-waitlist',
-//     code: 'offer-waitlist',
-//     parameter: [
-//       param('in', 'appointment', 'Reference', 1, '1'),
-//       param('in', 'slot', 'Reference', 1, '1'),
-//       param('out', 'return', 'Appointment', 1, '1'),
-//     ],
-//   }
-// );
-// 
-// interface BookParameters {
-//   slot: Reference;
-//   description?: string;
-//   service?: Reference;
-// }
-// 
-// interface AvailabilityParameters {
-//   service?: Reference;
-// }
-// 
-// interface CancelParameters {
-//   appointment: Reference;
-// }
-// 
-// interface StaffCancelParameters {
-//   appointment: Reference;
-//   reason: string;
-// }
-
 interface RescheduleParameters {
   appointment: Reference;
   slot: Reference;
 }
-
-// old implementation, keep for reference
-//     ],
-//   }
-// );
-// 
-// const startEncounterOperation = makeOperationDefinition(
-//   { scope: 'type', resource: 'Appointment' },
-//   {
-//     name: 'appointment-start-encounter',
-//     code: 'start-encounter',
-//     parameter: [param('in', 'appointment', 'Reference', 1, '1'), param('out', 'return', 'Encounter', 1, '1')],
-//   }
-// );
-// 
-// const waitlistOperation = makeOperationDefinition(
-//   { scope: 'type', resource: 'Appointment' },
-//   {
-//     name: 'appointment-waitlist',
-//     code: 'waitlist',
-//     parameter: [
-//       param('in', 'service', 'Reference', 1, '1'),
-//       param('in', 'description', 'string', 0, '1'),
-//       param('in', 'preferredStartDate', 'date', 0, '1'),
-//       param('in', 'preferredEndDate', 'date', 0, '1'),
-//       param('in', 'timezone', 'string', 0, '1'),
-//       param('out', 'return', 'Appointment', 1, '1'),
-//     ],
-//   }
-// );
-// 
-// const offerWaitlistOperation = makeOperationDefinition(
-//   { scope: 'type', resource: 'Appointment' },
-//   {
-//     name: 'appointment-offer-waitlist',
-//     code: 'offer-waitlist',
-//     parameter: [
-//       param('in', 'appointment', 'Reference', 1, '1'),
-//       param('in', 'slot', 'Reference', 1, '1'),
-//       param('out', 'return', 'Appointment', 1, '1'),
-//     ],
-//   }
-// );
-// 
-// interface BookParameters {
-//   slot: Reference;
-//   description?: string;
-//   service?: Reference;
-// }
-// 
-// interface AvailabilityParameters {
-//   service?: Reference;
-// }
-// 
-// interface CancelParameters {
-//   appointment: Reference;
-// }
-// 
-// interface StaffCancelParameters {
-//   appointment: Reference;
-//   reason: string;
-// }
-// 
-// interface RescheduleParameters {
-//   appointment: Reference;
-//   slot: Reference;
-// }
 
 interface CheckInParameters {
   appointment: Reference;
@@ -395,7 +282,6 @@ function slotMatchesWaitlistPreference(appointment: Appointment, slot: Slot): bo
   }
 }
 
-// FIXME: check null values
 /** Creates or updates one Patient waitlist Appointment per active HealthcareService. */
 export async function appointmentWaitlistHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
@@ -599,7 +485,6 @@ export async function appointmentOfferWaitlistHandler(req: FhirRequest): Promise
   return [allOk, buildOutputParameters(offerWaitlistOperation, { return: appointment })];
 }
 
-// NOTE: temporary workaround
 /** Marks an upcoming appointment as arrived and records the authenticated staff member. */
 export async function appointmentCheckInHandler(req: FhirRequest): Promise<FhirResponse> {
   const ctx = getAuthenticatedContext();
@@ -656,47 +541,6 @@ export async function appointmentCheckInHandler(req: FhirRequest): Promise<FhirR
   );
   return [allOk, buildOutputParameters(checkInOperation, { return: appointment })];
 }
-
-// old implementation, keep for reference
-//   const appointment = await ctx.repo.ensureInTransaction(
-//     async (txRepo) => {
-//       const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
-//       if (current.status === 'arrived') return current;
-//       if (!['booked', 'pending', 'waitlist'].includes(current.status ?? '')) {
-//         throw new OperationOutcomeError(conflict('Only scheduled appointments can be checked in.'));
-//       }
-//       const start = current.start ? new Date(current.start).getTime() : Number.NaN;
-//       const end = current.end ? new Date(current.end).getTime() : start + 60 * 60 * 1000;
-//       const now = Date.now();
-//       if (
-//         !Number.isFinite(start) ||
-//         !Number.isFinite(end) ||
-//         end <= start ||
-//         now < start - 4 * 60 * 60 * 1000 ||
-//         now > end
-//       ) {
-//         throw new OperationOutcomeError(
-//           conflict('Check-in is available from four hours before the appointment until it ends.')
-//         );
-//       }
-//       const checkInNote = {
-//         time: new Date(now).toISOString(),
-//         authorReference: { reference: `Practitioner/${practitionerId}` },
-//         text: `Bệnh nhân đã đến${note ? `: ${note}` : '.'}`,
-//       };
-//       return txRepo.updateResource<Appointment>(
-//         {
-//           ...current,
-//           status: 'arrived',
-//           extension: appendAuditNote(current.extension, checkInNote),
-//         },
-//         current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
-//       );
-//     },
-//     { resourceTypes: ['Appointment', 'Practitioner'], source: 'appointment.checkIn' }
-//   );
-//   return [allOk, buildOutputParameters(checkInOperation, { return: appointment })];
-// }
 
 /** Records an audited appointment outcome for authorized staff under a per-Appointment lock. */
 export async function appointmentRecordOutcomeHandler(req: FhirRequest): Promise<FhirResponse> {
@@ -1136,4 +980,342 @@ export async function appointmentBookHandler(req: FhirRequest): Promise<FhirResp
   return [allOk, buildOutputParameters(bookOperation, { return: appointment })];
 }
 
-// TODO: implement remaining handlers
+/** Cancels the Patient's own future Appointment and releases its Slot atomically. */
+export async function appointmentCancelHandler(req: FhirRequest): Promise<FhirResponse> {
+  const ctx = getAuthenticatedContext();
+  const patientId = getPatientId();
+  const params = parseInputParameters<CancelParameters>(cancelOperation, req);
+  const appointmentId = /^Appointment\/([^/]+)$/.exec(params.appointment.reference ?? '')?.[1];
+  if (!appointmentId) return [badRequest('An Appointment reference is required.')];
+
+  const appointment = await ctx.systemRepo.ensureInTransaction(
+    async (txRepo) => {
+      const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      const belongsToPatient = current.participant?.some(
+        (participant) => participant.actor?.reference === `Patient/${patientId}`
+      );
+      if (!belongsToPatient)
+        throw new OperationOutcomeError(forbiddenOutcome('Patients may only cancel their own Appointments.'));
+      const cancellable = ['proposed', 'pending', 'booked', 'waitlist'].includes(current.status ?? '');
+      const unscheduledWaitlist = current.status === 'waitlist' && !current.start && !current.slot?.length;
+      const start = current.start ? new Date(current.start).getTime() : Number.NaN;
+      if (!cancellable || (!unscheduledWaitlist && (!Number.isFinite(start) || start <= Date.now()))) {
+        throw new OperationOutcomeError(badRequest('Only future scheduled Appointments can be cancelled.'));
+      }
+
+      const updated = await txRepo.updateResource<Appointment>({ ...current, status: 'cancelled' });
+      const slotIds = new Set(
+        current.slot
+          ?.map((slot) => /^Slot\/([^/]+)$/.exec(slot.reference ?? '')?.[1])
+          .filter((id): id is string => Boolean(id)) ?? []
+      );
+      for (const slotId of slotIds) await releaseSlotIfSchedulable(txRepo, slotId);
+      return updated;
+    },
+    { resourceTypes: ['Appointment', 'Slot', 'Schedule', 'Practitioner'], source: 'appointment.patientCancel' }
+  );
+
+  return [allOk, buildOutputParameters(cancelOperation, { return: appointment })];
+}
+
+/** Cancels a future Appointment for authorized staff and releases its Slot atomically with an audit reason. */
+export async function appointmentStaffCancelHandler(req: FhirRequest): Promise<FhirResponse> {
+  const ctx = getAuthenticatedContext();
+  const practitionerId = /^Practitioner\/([^/]+)$/.exec(ctx.profile.reference ?? '')?.[1];
+  if (!ctx.membership.admin && !practitionerId)
+    throw new OperationOutcomeError(forbiddenOutcome('Only authenticated staff may cancel an Appointment.'));
+  const params = parseInputParameters<StaffCancelParameters>(staffCancelOperation, req);
+  const appointmentId = /^Appointment\/([^/]+)$/.exec(params.appointment.reference ?? '')?.[1];
+  const reason = params.reason.trim();
+  if (!appointmentId) return [badRequest('An Appointment reference is required.')];
+  if (!reason || reason.length > 500)
+    return [badRequest('Cancellation reason is required and must be 500 characters or fewer.')];
+  if (practitionerId && !ctx.membership.admin) {
+    const practitioner = await ctx.systemRepo.readResource<Practitioner>('Practitioner', practitionerId);
+    if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false) {
+      throw new OperationOutcomeError(
+        forbiddenOutcome('Inactive or out-of-project Practitioners cannot cancel Appointments.')
+      );
+    }
+  }
+
+  const appointment = await ctx.repo.ensureInTransaction(
+    async (txRepo) => {
+      await txRepo.executeRawSql(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+        [`${ctx.project.id}:Appointment:cancel:${appointmentId}`],
+        {
+          resourceTypes: ['Appointment'],
+          operation: 'write',
+          mode: DatabaseMode.WRITER,
+          source: 'appointment.staffCancelLock',
+        }
+      );
+      const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      if (current.meta?.project !== ctx.project.id)
+        throw new OperationOutcomeError(forbiddenOutcome('Appointment belongs to another project.'));
+      if (!['proposed', 'pending', 'booked', 'waitlist'].includes(current.status ?? '')) {
+        throw new OperationOutcomeError(conflict('Only an active Appointment can be cancelled.'));
+      }
+      const unscheduledWaitlist = current.status === 'waitlist' && !current.start && !current.slot?.length;
+      const startsAt = current.start ? new Date(current.start).getTime() : Number.NaN;
+      if (!unscheduledWaitlist && (!Number.isFinite(startsAt) || startsAt <= Date.now())) {
+        throw new OperationOutcomeError(conflict('Only future scheduled Appointments can be cancelled.'));
+      }
+      if (practitionerId && !ctx.membership.admin && unscheduledWaitlist) {
+        throw new OperationOutcomeError(
+          forbiddenOutcome('Only a Project Admin may cancel an unassigned waitlist request.')
+        );
+      }
+      if (
+        practitionerId &&
+        !ctx.membership.admin &&
+        !(current.participant ?? []).some(
+          (participant) => participant.actor?.reference === `Practitioner/${practitionerId}`
+        )
+      ) {
+        throw new OperationOutcomeError(
+          forbiddenOutcome('Only the Practitioner assigned to this Appointment may cancel it.')
+        );
+      }
+      const at = new Date().toISOString();
+      const actor = practitionerId ? `Practitioner/${practitionerId}` : 'Project Admin';
+      const updated = await txRepo.updateResource<Appointment>(
+        {
+          ...current,
+          status: 'cancelled',
+          comment: [current.comment, `[${at} · ${actor}] cancelled: ${reason}`].filter(Boolean).join('\n'),
+        },
+        current.meta?.versionId ? { ifMatch: current.meta.versionId } : undefined
+      );
+      const slotIds = new Set(
+        current.slot
+          ?.map((slot) => /^Slot\/([^/]+)$/.exec(slot.reference ?? '')?.[1])
+          .filter((id): id is string => Boolean(id)) ?? []
+      );
+      for (const slotId of slotIds) await releaseSlotIfSchedulable(txRepo, slotId);
+      return updated;
+    },
+    { resourceTypes: ['Appointment', 'Slot', 'Schedule', 'Practitioner'], source: 'appointment.staffCancel' }
+  );
+  return [allOk, buildOutputParameters(staffCancelOperation, { return: appointment })];
+}
+
+/** Moves the Patient's own future Appointment to a free Slot and releases the old Slot atomically. */
+export async function appointmentRescheduleHandler(req: FhirRequest): Promise<FhirResponse> {
+  const ctx = getAuthenticatedContext();
+  const patientId = getPatientId();
+  const params = parseInputParameters<RescheduleParameters>(rescheduleOperation, req);
+  const appointmentId = /^Appointment\/([^/]+)$/.exec(params.appointment.reference ?? '')?.[1];
+  const newSlotId = /^Slot\/([^/]+)$/.exec(params.slot.reference ?? '')?.[1];
+  if (!appointmentId || !newSlotId) return [badRequest('Appointment and Slot references are required.')];
+
+  const appointment = await ctx.systemRepo.ensureInTransaction(
+    async (txRepo) => {
+      const current = await txRepo.readResource<Appointment>('Appointment', appointmentId);
+      const belongsToPatient = current.participant?.some(
+        (participant) => participant.actor?.reference === `Patient/${patientId}`
+      );
+      if (!belongsToPatient)
+        throw new OperationOutcomeError(forbiddenOutcome('Patients may only reschedule their own Appointments.'));
+      if (!['proposed', 'pending', 'booked', 'waitlist'].includes(current.status ?? '')) {
+        throw new OperationOutcomeError(badRequest('Only future scheduled Appointments can be rescheduled.'));
+      }
+      const currentStart = current.start ? new Date(current.start).getTime() : Number.NaN;
+      if (!Number.isFinite(currentStart) || currentStart <= Date.now()) {
+        throw new OperationOutcomeError(badRequest('Only future scheduled Appointments can be rescheduled.'));
+      }
+      const oldSlotIds =
+        current.slot
+          ?.map((slot) => /^Slot\/([^/]+)$/.exec(slot.reference ?? '')?.[1])
+          .filter((id): id is string => Boolean(id)) ?? [];
+      if (oldSlotIds.length !== 1) {
+        throw new OperationOutcomeError(badRequest('Only Appointments linked to one Slot can be rescheduled.'));
+      }
+      if (oldSlotIds[0] === newSlotId) throw new OperationOutcomeError(badRequest('Choose a different Slot.'));
+
+      const newSlot = await txRepo.readResource<Slot>('Slot', newSlotId);
+      if (newSlot.meta?.project !== ctx.project.id || newSlot.status !== 'free' || !isFutureInterval(newSlot)) {
+        throw new OperationOutcomeError(conflict('The selected Slot is no longer available.'));
+      }
+      const scheduleId = /^Schedule\/([^/]+)$/.exec(newSlot.schedule?.reference ?? '')?.[1];
+      if (!scheduleId) throw new OperationOutcomeError(badRequest('The Slot is not attached to a valid Schedule.'));
+      const schedule = await txRepo.readResource<Schedule>('Schedule', scheduleId);
+      if (schedule.meta?.project !== ctx.project.id || schedule.active === false)
+        throw new OperationOutcomeError(conflict('The Schedule is no longer active.'));
+      const practitionerRefs = schedule.actor
+        ?.map((actor) => actor.reference)
+        .filter((reference): reference is string => /^Practitioner\/[^/]+$/.test(reference ?? ''));
+      if (practitionerRefs?.length !== 1) {
+        throw new OperationOutcomeError(badRequest('The Schedule must have exactly one Practitioner.'));
+      }
+      const practitionerId = practitionerRefs[0].slice('Practitioner/'.length);
+      const practitioner = await txRepo.readResource<Practitioner>('Practitioner', practitionerId);
+      if (practitioner.meta?.project !== ctx.project.id || practitioner.active === false)
+        throw new OperationOutcomeError(conflict('The Practitioner is not active.'));
+      const serviceId = current.participant
+        ?.map((participant) => getHealthcareServiceId(participant.actor))
+        .find(Boolean);
+      if (serviceId && !(await isAssignedToService(txRepo, practitionerId, serviceId, ctx.project.id))) {
+        throw new OperationOutcomeError(
+          conflict('The selected Practitioner is not assigned to this Appointment service.')
+        );
+      }
+      if (await findActiveAppointmentForSlot(txRepo, newSlotId)) {
+        throw new OperationOutcomeError(conflict('An active Appointment already references this Slot.'));
+      }
+
+      const updated: Appointment = {
+        ...current,
+        start: newSlot.start,
+        end: newSlot.end,
+        slot: [{ reference: `Slot/${newSlotId}` }],
+        participant: [
+          ...(current.participant ?? []).filter(
+            (participant) => !participant.actor?.reference?.startsWith('Practitioner/')
+          ),
+          { actor: { reference: `Practitioner/${practitionerId}` }, status: 'accepted' },
+        ],
+      };
+      const conflictAppointment = await findAppointmentConflict(txRepo, updated, current.id);
+      if (conflictAppointment)
+        throw new OperationOutcomeError(conflict('The Practitioner has an overlapping Appointment.'));
+
+      await txRepo.updateResource({ ...newSlot, status: 'busy' });
+      const saved = await txRepo.updateResource<Appointment>(updated);
+      await releaseSlotIfSchedulable(txRepo, oldSlotIds[0]);
+      return saved;
+    },
+    { resourceTypes: ['Appointment', 'Slot', 'Schedule', 'Practitioner'], source: 'appointment.patientReschedule' }
+  );
+
+  return [allOk, buildOutputParameters(rescheduleOperation, { return: appointment })];
+}
+
+function getPatientId(): string {
+  const reference = getAuthenticatedContext().profile.reference ?? '';
+  const patientId = /^Patient\/([^/]+)$/.exec(reference)?.[1];
+  if (!patientId)
+    throw new OperationOutcomeError(forbiddenOutcome('This operation is only available to Patient profiles.'));
+  return patientId;
+}
+
+function isFutureInterval(slot: Slot): boolean {
+  if (!slot.start || !slot.end) return false;
+  const start = new Date(slot.start).getTime();
+  const end = new Date(slot.end).getTime();
+  return Number.isFinite(start) && Number.isFinite(end) && start > Date.now() && end > start;
+}
+
+async function releaseSlotIfSchedulable(repo: Repository, slotId: string): Promise<void> {
+  const slot = await repo.readResource<Slot>('Slot', slotId);
+  if (slot.status !== 'busy') return;
+  const scheduleId = /^Schedule\/([^/]+)$/.exec(slot.schedule?.reference ?? '')?.[1];
+  if (!scheduleId) return;
+  const schedule = await repo.readResource<Schedule>('Schedule', scheduleId).catch((error) => {
+    if (isNotFound(normalizeOperationOutcome(error))) return undefined;
+    throw error;
+  });
+  if (!schedule || schedule.active === false) return;
+  const practitionerIds =
+    schedule.actor
+      ?.map((actor) => /^Practitioner\/([^/]+)$/.exec(actor.reference ?? '')?.[1])
+      .filter((id): id is string => Boolean(id)) ?? [];
+  if (practitionerIds.length === 0) return;
+  for (const practitionerId of practitionerIds) {
+    const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId).catch((error) => {
+      if (isNotFound(normalizeOperationOutcome(error))) return undefined;
+      throw error;
+    });
+    if (!practitioner || practitioner.active === false) return;
+  }
+  await repo.updateResource({ ...slot, status: 'free' });
+}
+
+function toPublicPractitioner(practitioner: Practitioner): Practitioner {
+  return {
+    resourceType: 'Practitioner',
+    id: practitioner.id,
+    active: practitioner.active,
+    name: practitioner.name,
+  };
+}
+
+function getHealthcareServiceId(reference?: Reference): string | undefined {
+  return /^HealthcareService\/([^/]+)$/.exec(reference?.reference ?? '')?.[1];
+}
+
+function toPublicHealthcareService(service: HealthcareService): HealthcareService {
+  return {
+    resourceType: 'HealthcareService',
+    id: service.id,
+    active: true,
+    name: service.name,
+    type: service.type,
+    specialty: service.specialty,
+  };
+}
+
+async function isAssignedToService(
+  repo: Repository,
+  practitionerId: string,
+  serviceId: string,
+  projectId: string
+): Promise<boolean> {
+  const service = await repo.readResource<HealthcareService>('HealthcareService', serviceId);
+  if (service.active === false || service.meta?.project !== projectId) return false;
+  const departmentId = /^Organization\/([^/]+)$/.exec(service.providedBy?.reference ?? '')?.[1];
+  if (!departmentId) return false;
+  const department = await repo.readResource<Organization>('Organization', departmentId);
+  if (department.active === false || department.meta?.project !== projectId) return false;
+  let assigned = false;
+  await repo.processAllResources<PractitionerRole>(
+    parseSearchRequest<PractitionerRole>('PractitionerRole', {
+      practitioner: `Practitioner/${practitionerId}`,
+      active: 'true',
+    }),
+    async (role) => {
+      if (
+        role.active !== false &&
+        role.meta?.project === projectId &&
+        role.organization?.reference === service.providedBy?.reference &&
+        role.healthcareService?.some((reference) => getHealthcareServiceId(reference) === serviceId)
+      ) {
+        const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);
+        if (practitioner.active !== false && practitioner.meta?.project === projectId) assigned = true;
+      }
+    }
+  );
+  return assigned;
+}
+
+async function hasActiveProviderForService(
+  repo: Repository,
+  service: HealthcareService,
+  projectId: string
+): Promise<boolean> {
+  if (service.meta?.project !== projectId) return false;
+  const departmentId = /^Organization\/([^/]+)$/.exec(service.providedBy?.reference ?? '')?.[1];
+  if (!departmentId) return false;
+  const department = await repo.readResource<Organization>('Organization', departmentId);
+  if (department.active === false || department.meta?.project !== projectId) return false;
+  let hasProvider = false;
+  await repo.processAllResources<PractitionerRole>(
+    parseSearchRequest<PractitionerRole>('PractitionerRole', { active: 'true' }),
+    async (role) => {
+      if (
+        hasProvider ||
+        role.meta?.project !== projectId ||
+        role.active === false ||
+        role.organization?.reference !== service.providedBy?.reference ||
+        !role.healthcareService?.some((reference) => getHealthcareServiceId(reference) === service.id)
+      )
+        return;
+      const practitionerId = /^Practitioner\/([^/]+)$/.exec(role.practitioner?.reference ?? '')?.[1];
+      if (!practitionerId) return;
+      const practitioner = await repo.readResource<Practitioner>('Practitioner', practitionerId);
+      if (practitioner.active !== false && practitioner.meta?.project === projectId) hasProvider = true;
+    }
+  );
+  return hasProvider;
+}
