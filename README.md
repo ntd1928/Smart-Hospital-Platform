@@ -68,7 +68,7 @@ Web: http://localhost:3000 · API: http://localhost:8103 · health: http://local
 
 Mật khẩu mặc định: `HospitalDemo!2026`. Có thể export DEMO_PASSWORD trước seed lần đầu; chạy lại không đổi mật khẩu tài khoản đã có. Dữ liệu giả lập: 10 Patient, 2 tài khoản Doctor, 4 Appointment và project phụ kiểm thử isolation. Admin có profile Practitioner riêng nên số Practitioner gồm cả Admin.
 
-Backend bootstrap còn có tài khoản super-admin upstream; không dùng tài khoản đó để demo nghiệp vụ. Có thể ghi đè MEDPLUM_DEFAULT_SUPER_ADMIN_EMAIL và MEDPLUM_DEFAULT_SUPER_ADMIN_PASSWORD trước lần tạo database đầu tiên. Cấu hình hiện tại chỉ dành cho localhost.
+Backend bootstrap còn có tài khoản super-admin upstream; không dùng tài khoản đó để demo nghiệp vụ. Có thể ghi đè MEDPLUM_DEFAULT_SUPER_ADMIN_EMAIL và MEDPLUM_DEFAULT_SUPER_ADMIN_PASSWORD trước lần tạo database đầu tiên. Mật khẩu mặc định và cấu hình trên chỉ dành cho localhost; trên AWS staging, seed chạy qua BootstrapTask với mật khẩu demo sinh trong Secrets Manager, xem [infra/aws/README.md](infra/aws/README.md).
 
 ## Phạm vi
 

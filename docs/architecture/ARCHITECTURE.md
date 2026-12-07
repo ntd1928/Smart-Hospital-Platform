@@ -20,15 +20,15 @@ flowchart TD
 
 Backend là bản tách modular monolith Medplum 5.2.7. Chế độ demo chạy toàn bộ stack Docker: Nginx phục vụ SPA build bằng Vite, API Node, PostgreSQL và Redis. Seed chạy một lần trước API, chờ database/cache healthy; API chờ seed thành công, web chờ API healthy. Dữ liệu nằm trong named volumes, không bake vào image. Chế độ phát triển có thể chạy API/Vite trên host, chỉ database/cache trong Docker. Chưa triển khai cloud hoặc worker nghiệp vụ. Xem [Docker](../development/DOCKER.md).
 
-| Thành phần | Vị trí                            | Vai trò                                                                      |
-| ---------- | --------------------------------- | ---------------------------------------------------------------------------- |
-| Web        | `packages/app`, image `web`       | React/TypeScript SPA, dashboard theo vai trò, màn hình bệnh nhân và lịch hẹn |
-| API        | `packages/server`, image `server` | Express, auth/OAuth, FHIR router, repository, luật lịch hẹn                  |
-| Seed       | `scripts/seed.ts`, image `seed`   | Tạo project, tài khoản demo, Patient, Schedule/Slot, Appointment mẫu         |
-| PostgreSQL | service `postgres`                | Lưu FHIR resource, lịch sử phiên bản, bảng lookup; REPEATABLE READ mặc định  |
-| Redis      | service `redis`                   | Cache, phiên đăng nhập; bật AOF                                              |
+| Thành phần | Vị trí                            | Vai trò                                                                                                                       |
+| ---------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Web        | `packages/app`, image `web`       | React/TypeScript SPA, dashboard theo vai trò, màn hình bệnh nhân và lịch hẹn                                                  |
+| API        | `packages/server`, image `server` | Express, auth/OAuth, FHIR router, repository, luật lịch hẹn                                                                   |
+| Seed       | `scripts/seed.ts`, image `seed`   | Tạo project, tài khoản demo, Patient, Schedule/Slot, Appointment mẫu; trên AWS chạy qua BootstrapTask (`SEED_TARGET=staging`) |
+| PostgreSQL | service `postgres`                | Lưu FHIR resource, lịch sử phiên bản, bảng lookup; REPEATABLE READ mặc định                                                   |
+| Redis      | service `redis`                   | Cache, phiên đăng nhập; bật AOF                                                                                               |
 
-AWS staging baseline nằm trong `infra/aws` và được mô tả bởi CDK; chưa có stack hosted. Khi triển khai, Route 53 trỏ hai hostname HTTPS tới cùng ALB. ALB định tuyến hostname ứng dụng và API tới hai ECS/Fargate service chạy trong private subnets. API kết nối PostgreSQL RDS và Redis trong isolated subnets. Upload FHIR Binary được stream qua API vào bucket S3; API trả URL download S3 có thời hạn. Task role chỉ đọc/ghi/xóa object dưới `binary/*`, CORS chỉ cho phép hostname app. Local/Docker dùng signed `/storage` route và filesystem. App chưa có giao diện tài liệu. Xem [AWS CDK](../../infra/aws/README.md).
+AWS staging baseline nằm trong `infra/aws` và được mô tả bởi CDK; chưa có stack hosted. Khi triển khai, Route 53 trỏ hai hostname HTTPS tới cùng ALB. ALB định tuyến hostname ứng dụng và API tới hai ECS/Fargate service chạy trong private subnets. API kết nối PostgreSQL RDS và Redis trong isolated subnets. Upload FHIR Binary được stream qua API vào bucket S3; API trả URL download S3 có thời hạn. Task role chỉ đọc/ghi/xóa object dưới `binary/*`, CORS chỉ cho phép hostname app. Local/Docker dùng signed `/storage` route và filesystem. Database mới được khởi tạo bằng ECS task chạy một lần (`BootstrapTask`) trong private subnet trước khi nâng số task API/web; API và bootstrap xác thực TLS RDS bằng CA bundle công khai qua `NODE_EXTRA_CA_CERTS`. App chưa có giao diện tài liệu. Xem [AWS CDK](../../infra/aws/README.md).
 
 ## Dữ liệu
 
