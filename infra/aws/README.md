@@ -140,7 +140,7 @@ Set `aiEnabled`, `aiBaseUrl` and `aiModel` in the CDK config and deploy to switc
 The deploy role is created by the stack, so the first deployment and bootstrap are manual. Then, in the GitHub repository settings:
 
 1. Create the environment `staging` (or `githubEnvironment`) with required reviewers and a deployment branch rule that allows only `main`.
-2. Add repository variables: `AWS_REGION`; `AWS_DEPLOY_ROLE_ARN` from the `GitHubDeployRoleArn` stack output; `CDK_CONFIG_JSON` with the full contents of `cdk.config.json` (`desiredCount` at least 1). These values are configuration, not secrets; no AWS access keys are stored in GitHub.
+2. Add repository variables: `AWS_REGION`; `AWS_DEPLOY_ROLE_ARN` from the `GitHubDeployRoleArn` stack output; `CDK_CONFIG_JSON` with the full contents of `cdk.config.json` (`desiredCount` at least 1). These values are configuration, not secrets; no AWS access keys are stored in GitHub. Until `AWS_DEPLOY_ROLE_ARN` is set, the automatic deployment after CI is skipped rather than failed.
 
 The deploy role trusts only GitHub OIDC tokens for jobs of `githubRepository` in that environment, has a one-hour session limit and may only assume the CDK bootstrap roles (`cdk-*-<account>-<region>`) created by `cdk bootstrap`.
 

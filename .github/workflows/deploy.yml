@@ -25,10 +25,12 @@ concurrency:
 jobs:
   deploy:
     name: Deploy
-    # Only CI runs for pushes to this repository's main; pull requests from forks never trigger a deployment
+    # Only CI runs for pushes to this repository's main; pull requests from forks never trigger a deployment.
+    # Automatic runs stay skipped until the deploy role variable is configured.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -78,6 +80,17 @@ jobs:
           fi
           printf '%s' "$CDK_CONFIG_JSON" > infra/aws/cdk.config.json
           node -e "const c = JSON.parse(require('fs').readFileSync('infra/aws/cdk.config.json', 'utf8')); console.log('Stack ' + c.stackName + ' in ' + c.region + ', desiredCount ' + c.desiredCount)"
+
+      - name: Require deployment variables
+        shell: bash
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          AWS_REGION_VAR: ${{ vars.AWS_REGION }}
+        run: |
+          if [ -z "$AWS_DEPLOY_ROLE_ARN" ] || [ -z "$AWS_REGION_VAR" ]; then
+            echo "::error::Set the repository variables AWS_DEPLOY_ROLE_ARN and AWS_REGION (see infra/aws/README.md)"
+            exit 1
+          fi
 
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:

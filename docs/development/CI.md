@@ -32,15 +32,15 @@ Sau push, vào Actions kiểm tra cả ba check và nhật ký. Maintainer bật
 
 ## Deploy staging
 
-| Bước          | Thực hiện                                                                                                                                                                          |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Kích hoạt     | `workflow_run` khi CI hoàn tất thành công cho push vào `main` của chính repo (PR và fork không kích hoạt), hoặc Run workflow với `ref`                                             |
-| Kiểm tra ref  | Commit phải nằm trong lịch sử `main` (`git merge-base --is-ancestor`)                                                                                                              |
-| Phê duyệt     | Job dùng environment `staging`; reviewer bắt buộc và chỉ cho branch `main` được cấu hình trên GitHub                                                                               |
-| Danh tính AWS | GitHub OIDC (`id-token: write`) assume role `GitHubDeployRoleArn`; role chỉ tin repo và environment này, chỉ assume được role bootstrap `cdk-*`; không lưu access key trong GitHub |
-| Deploy        | `cdk deploy` dựng image `server`/`seed`/`web` (CDK asset, ECR) và cập nhật stack; một deploy tại một thời điểm (`concurrency`)                                                     |
-| Smoke test    | `scripts/cloud/smoke-test.sh`: `/healthcheck?deep=1` có PostgreSQL/Redis, `/config/public` có project demo, app trả về SPA; bỏ qua khi `desiredCount` là 0                         |
-| Báo cáo       | Job summary ghi trigger, ref, commit, URL app/API, dashboard                                                                                                                       |
+| Bước          | Thực hiện                                                                                                                                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kích hoạt     | `workflow_run` khi CI hoàn tất thành công cho push vào `main` của chính repo (PR và fork không kích hoạt) và đã có variable `AWS_DEPLOY_ROLE_ARN` (chưa có thì job bị bỏ qua), hoặc Run workflow với `ref` |
+| Kiểm tra ref  | Commit phải nằm trong lịch sử `main` (`git merge-base --is-ancestor`)                                                                                                                                      |
+| Phê duyệt     | Job dùng environment `staging`; reviewer bắt buộc và chỉ cho branch `main` được cấu hình trên GitHub                                                                                                       |
+| Danh tính AWS | GitHub OIDC (`id-token: write`) assume role `GitHubDeployRoleArn`; role chỉ tin repo và environment này, chỉ assume được role bootstrap `cdk-*`; không lưu access key trong GitHub                         |
+| Deploy        | `cdk deploy` dựng image `server`/`seed`/`web` (CDK asset, ECR) và cập nhật stack; một deploy tại một thời điểm (`concurrency`)                                                                             |
+| Smoke test    | `scripts/cloud/smoke-test.sh`: `/healthcheck?deep=1` có PostgreSQL/Redis, `/config/public` có project demo, app trả về SPA; bỏ qua khi `desiredCount` là 0                                                 |
+| Báo cáo       | Job summary ghi trigger, ref, commit, URL app/API, dashboard                                                                                                                                               |
 
 Rollback: ECS circuit breaker tự rollback khi task mới không healthy; muốn quay về bản trước thì Run workflow với commit cũ của `main`. Migration chỉ chạy tiến; chỉ rollback qua migration tương thích ngược.
 
