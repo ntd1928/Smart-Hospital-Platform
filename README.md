@@ -15,18 +15,18 @@ docker compose ps -a
 
 Compose chạy PostgreSQL, Redis, seed dữ liệu một lần cho mỗi đợt khởi động, API Node và frontend Nginx. `seed` thoát mã 0 là bình thường; bốn dịch vụ còn lại cần healthy. Lần đầu tải image, dependency và khởi tạo FHIR có thể mất vài phút. Seed idempotent: chạy lại không nhân bản bộ demo, không xóa dữ liệu đã sửa.
 
-Mở http://localhost:3000; API http://localhost:8103/healthcheck phải có ok/postgres/redis bằng true. Frontend dùng bản build, không phải Vite dev server. Docker vẫn chạy local, chưa phải cloud. Chỉ hỗ trợ trình duyệt trên chính máy này với các cổng mặc định; chưa cấu hình HTTPS hoặc truy cập LAN.
+Mở <http://localhost:3000>; API <http://localhost:8103/healthcheck> phải có ok/postgres/redis bằng true. Frontend dùng bản build, không phải Vite dev server. Docker vẫn chạy local, chưa phải cloud. Chỉ hỗ trợ trình duyệt trên chính máy này với các cổng mặc định; chưa cấu hình HTTPS hoặc truy cập LAN.
 
 ```bash
 docker compose logs --tail=50 seed server web
 docker compose stop
 ```
 
-`stop` giữ container và volume. Dùng lại lệnh `up` ở trên để chạy tiếp. Không dùng `down -v` nếu cần giữ dữ liệu. Khi sửa code, chạy lại `up --build` để cập nhật image. Xem [hướng dẫn Docker](docs/development/DOCKER.md) và [demo 10–15 phút](docs/reports/DEMO.md).
+`stop` giữ container và volume. Dùng lại lệnh `up` ở trên để chạy tiếp. Không dùng `down -v` nếu cần giữ dữ liệu. Khi sửa code, chạy lại `up --build` để cập nhật image.
 
 ## AWS staging infrastructure
 
-`infra/aws` chứa AWS CDK cho VPC, ECS/Fargate, PostgreSQL RDS, Redis, HTTPS, Route 53, CloudWatch và S3 Binary storage. API ECS dùng task role giới hạn vào prefix `binary/*`; upload Binary chạy qua FHIR API, còn download dùng URL S3 có thời hạn và CORS giới hạn theo hostname app. Local/Docker vẫn lưu Binary trên filesystem. Cấu hình deploy, backup/restore, chi phí và giới hạn nằm trong [hướng dẫn AWS](infra/aws/README.md). Hạ tầng chưa được deploy và chưa có CI/CD hosted.
+`infra/aws` chứa AWS CDK cho VPC, ECS/Fargate, PostgreSQL RDS, Redis, HTTPS, Route 53, CloudWatch và S3 Binary storage. API ECS dùng task role giới hạn vào prefix `binary/*`; upload Binary chạy qua FHIR API, còn download dùng URL S3 có thời hạn và CORS giới hạn theo hostname app. Local/Docker vẫn lưu Binary trên filesystem. Hạ tầng chưa được deploy và chưa có CI/CD hosted.
 
 ## Chạy source để phát triển — tùy chọn
 
@@ -42,9 +42,9 @@ npm run build
 npm run seed
 ```
 
-Lần đầu migration/seed FHIR definitions có thể mất vài phút. Sau đó mở hai terminal:
+Lần đầu migration/seed FHIR definitions có thể mất vài phút. Nếu chưa có nvm nhưng máy có Node/npm cũ, có thể dùng launcher cho từng lệnh, ví dụ `npx --yes --package=node@22.22.0 --package=npm@11.21.1 -- npm ci`, rồi thay phần cuối bằng `npm run seed` hoặc `npm run dev:server`. Launcher dùng cache npm sau lần tải đầu; không cần đổi Node toàn hệ thống.
 
-Nếu chưa có nvm nhưng máy có Node/npm cũ, có thể dùng launcher cho từng lệnh, ví dụ `npx --yes --package=node@22.22.0 --package=npm@11.21.1 -- npm ci`, rồi thay phần cuối bằng `npm run seed` hoặc `npm run dev:server`. Launcher dùng cache npm sau lần tải đầu; không cần đổi Node toàn hệ thống.
+Sau đó mở hai terminal:
 
 ```bash
 # Terminal 1
@@ -56,19 +56,21 @@ npm run dev:server
 npm run dev:app
 ```
 
-Web: http://localhost:3000 · API: http://localhost:8103 · health: http://localhost:8103/healthcheck. Các trường postgres/redis phải true. Seed lại không nhân bản bộ demo; ID local ở .runtime/demo.json không đưa lên Git.
+Web: <http://localhost:3000> · API: <http://localhost:8103> · health: <http://localhost:8103/healthcheck>. Các trường postgres/redis phải true. Seed lại không nhân bản bộ demo; ID local ở .runtime/demo.json không đưa lên Git.
 
 ## Tài khoản demo local
 
 | Vai trò | Email                                           |
 | ------- | ----------------------------------------------- |
-| Admin   | admin@hospital.test                             |
-| Doctor  | doctor1@hospital.test / doctor2@hospital.test   |
-| Patient | patient1@hospital.test / patient2@hospital.test |
+| Admin   | `admin@hospital.test`                             |
+| Doctor  | `doctor1@hospital.test` / `doctor2@hospital.test`   |
+| Patient | `patient1@hospital.test` / `patient2@hospital.test` |
 
-Mật khẩu mặc định: `HospitalDemo!2026`. Có thể export DEMO_PASSWORD trước seed lần đầu; chạy lại không đổi mật khẩu tài khoản đã có. Dữ liệu giả lập: 10 Patient, 2 tài khoản Doctor, 4 Appointment và project phụ kiểm thử isolation. Admin có profile Practitioner riêng nên số Practitioner gồm cả Admin.
+**Mật khẩu mặc định:** `HospitalDemo!2026`.
 
-Backend bootstrap còn có tài khoản super-admin upstream; không dùng tài khoản đó để demo nghiệp vụ. Có thể ghi đè MEDPLUM_DEFAULT_SUPER_ADMIN_EMAIL và MEDPLUM_DEFAULT_SUPER_ADMIN_PASSWORD trước lần tạo database đầu tiên. Mật khẩu mặc định và cấu hình trên chỉ dành cho localhost; trên AWS staging, seed chạy qua BootstrapTask với mật khẩu demo sinh trong Secrets Manager, xem [infra/aws/README.md](infra/aws/README.md).
+ Có thể export DEMO_PASSWORD trước seed lần đầu; chạy lại không đổi mật khẩu tài khoản đã có. Dữ liệu giả lập: 10 Patient, 2 tài khoản Doctor, 4 Appointment và project phụ kiểm thử isolation. Admin có profile Practitioner riêng nên số Practitioner gồm cả Admin.
+
+Backend bootstrap còn có tài khoản super-admin upstream; không dùng tài khoản đó để demo nghiệp vụ. Có thể ghi đè MEDPLUM_DEFAULT_SUPER_ADMIN_EMAIL và MEDPLUM_DEFAULT_SUPER_ADMIN_PASSWORD trước lần tạo database đầu tiên. Mật khẩu mặc định và cấu hình trên chỉ dành cho localhost; trên AWS staging, seed chạy qua BootstrapTask với mật khẩu demo sinh trong Secrets Manager.
 
 ## Phạm vi
 
@@ -97,22 +99,12 @@ Với stack Docker đang chạy, kiểm tra API không cần Node trên host:
 docker compose run --rm --no-deps -e MEDPLUM_BASE_URL=http://server:8103/ seed npm run test:api
 ```
 
-Cách chạy browser test lên bản Nginx và đồng bộ fixture nằm trong [DOCKER.md](docs/development/DOCKER.md).
-
 ## Dừng dịch vụ và giữ dữ liệu
 
 ```bash
 npm run services:down
 ```
 
-Lệnh dừng container, giữ volume. API/web dừng bằng Ctrl+C. Không dùng docker compose down -v nếu cần giữ dữ liệu. Nếu đổi cổng/mật khẩu Compose, export MEDPLUM_DATABASE_* và MEDPLUM_REDIS_* tương ứng cho API và seed; .env Compose không tự export vào Node. Xem [.env.example](.env.example).
+Lệnh dừng container, giữ volume. API/web dừng bằng Ctrl+C. Không dùng docker compose down -v nếu cần giữ dữ liệu. Nếu đổi cổng/mật khẩu Compose, export MEDPLUM_DATABASE_* và MEDPLUM_REDIS_* tương ứng cho API và seed; .env Compose không tự export vào Node. Xem `.env.example`.
 
-`npm run test:persistence` dành riêng cho chế độ source với database/cache được publish bằng Compose dev: dừng API trước, dùng fixture đúng database rồi chạy script; không xóa volume. Sau đó khởi động lại API. Với demo toàn Docker, dùng quy trình stop/up và kiểm tra hồ sơ tại [DOCKER.md](docs/development/DOCKER.md), không chạy script source vào database khác. Nếu WSL không dùng systemd và Engine chưa chạy, có thể mở terminal riêng chạy `sudo dockerd`; không khởi động thêm Engine khi đã dùng Docker Desktop integration.
-
-## Tài liệu
-
-- [Bàn giao: trạng thái và cách làm tiếp](docs/operations/HANDOFF.md), [runbook AWS](infra/aws/README.md).
-- [Kiến trúc](docs/architecture/ARCHITECTURE.md), [API](docs/architecture/API.md) và [kế hoạch tuần 5–14](docs/PLAN.md).
-- [Context kỹ thuật](docs/development/CONTEXT.md), [đóng góp](CONTRIBUTING.md) và [CI](docs/development/CI.md).
-- [Phân loại tài liệu](docs/development/DOCUMENTATION.md), [AI research](docs/research/AI-RESEARCH.md) và [demo](docs/reports/DEMO.md).
-- [AGENTS.md](AGENTS.md): quy tắc cho coding agent.
+`npm run test:persistence` dành riêng cho chế độ source với database/cache được publish bằng Compose dev: dừng API trước, dùng fixture đúng database rồi chạy script; không xóa volume. Sau đó khởi động lại API. Với demo toàn Docker, dùng quy trình stop/up và kiểm tra hồ sơ, không chạy script source vào database khác. Nếu WSL không dùng systemd và Engine chưa chạy, có thể mở terminal riêng chạy `sudo dockerd`; không khởi động thêm Engine khi đã dùng Docker Desktop integration.
