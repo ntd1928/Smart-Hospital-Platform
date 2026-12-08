@@ -17,6 +17,8 @@
 
 Cập nhật ngắn: đã kiểm chứng / đang làm / blocker / cần phối hợp. Quyết định vào kiến trúc; việc chưa làm vào backlog; kết quả test vào PR. AI agent đọc AGENTS.md thay vì chỉ dựa vào chat riêng.
 
+Để GitHub ghi nhận đúng tác giả, dùng email đã xác minh trên tài khoản GitHub hoặc địa chỉ `noreply` do GitHub cấp khi cấu hình `git config user.email` cho repo.
+
 ## Kiểm tra trước PR
 
 Theo [README](README.md), chạy dịch vụ, seed và API rồi chạy `npm run verify`. Kiểm tra `git diff --check`, chỉ stage file theo phạm vi và xem `git diff --cached` trước commit. Không dùng commit lùi ngày hoặc mô tả sai nguồn mã. Không commit `.env`, `.runtime`, token, dữ liệu bệnh nhân thật hoặc báo cáo browser có phiên đăng nhập thật. `.local` không vào main; snapshot tài liệu đã duyệt chỉ được chia sẻ ở nhánh docs theo [quy trình tài liệu](docs/development/DOCUMENTATION.md).
