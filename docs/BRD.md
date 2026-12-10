@@ -1,26 +1,12 @@
 # Business Requirements Document (BRD)
 
 **Tên dự án:** Smart Hospital Platform — Hệ thống Quản lý Y tế Số
-**Phiên bản:** v1.0
-**Ngày cập nhật:** 2026-12-07
-**Người lập / Nhóm thực hiện:** Nhóm Smart Hospital Platform (phân vai A–D theo [CONTRIBUTING](../CONTRIBUTING.md))
-**Trạng thái:** In Review
 
 ---
 
 ## 1. Thông tin tài liệu & Lịch sử thay đổi (Document Control)
 
-| Phiên bản | Ngày       | Tác giả                      | Mô tả thay đổi                                                                       |
-| :-------- | :--------- | :--------------------------- | :----------------------------------------------------------------------------------- |
-| 1.0       | 2026-12-07 | Nhóm Smart Hospital Platform | Chốt phạm vi MVP, luồng E2E, AI Assistant, giả định tải, NFR đo được và rủi ro dự án |
-
-Quy ước trong tài liệu:
-
-- **Giả định**: con số nhóm đặt ra để thiết kế và kiểm thử, chưa khảo sát thực tế.
-- **Mục tiêu**: ngưỡng phải đạt; chỉ ghi "đạt" khi có kết quả đo trên môi trường staging.
-- **Đã có / Cần làm**: trạng thái mã nguồn trên nhánh `main` tại ngày cập nhật; "đã có" chưa đồng nghĩa đã kiểm chứng trên cloud.
-
-Tài liệu yêu cầu môn học được lưu tại [requirements.md](requirements.md). BRD này trả lời trực tiếp nhóm câu hỏi nghiệp vụ (1–3) và đặt đầu vào cho nhóm câu hỏi kỹ thuật (4–12) của buổi Architecture Defense.
+BRD này trả lời trực tiếp nhóm câu hỏi nghiệp vụ (1–3) và đặt đầu vào cho nhóm câu hỏi kỹ thuật (4–12) của buổi Architecture Defense.
 
 ---
 
@@ -195,7 +181,7 @@ sequenceDiagram
   API->>AI: Đọc hồ sơ theo quyền bác sĩ, khử định danh, gọi LLM, kiểm trích dẫn
   AI-->>APP: Tóm tắt có trích dẫn (bản nháp, cần bác sĩ xác nhận)
   D->>APP: Ghi sinh hiệu, chẩn đoán, đính kèm kết quả, hoàn tất
-  APP->>API: Ghi Observation, Condition, tệp; hoàn tất Encounter
+  APP->>API: Ghi Observation, Condition, tệp#59; hoàn tất Encounter
   API->>DB: Lưu bản ghi, phiên bản và audit trong transaction
   P->>APP: Xem lịch sử khám, hỏi đáp về hồ sơ
   APP->>API: Đọc hồ sơ của chính mình
@@ -206,14 +192,19 @@ Trạng thái lịch hẹn trong luồng:
 
 ```mermaid
 stateDiagram-v2
-  [*] --> booked: Bệnh nhân đặt lịch
-  booked --> cancelled: Hủy trước giờ hẹn (Slot được giải phóng)
-  booked --> arrived: Check-in
-  booked --> noshow: Nhân viên ghi nhận vắng mặt sau giờ hẹn (bắt buộc lý do)
-  arrived --> fulfilled: Hoàn tất lượt khám
-  fulfilled --> [*]
-  cancelled --> [*]
-  noshow --> [*]
+    [*] --> ChoXacNhan: Bệnh nhân đặt lịch
+    ChoXacNhan: Chờ xác nhận (giữ chỗ)
+    ChoXacNhan --> DaDat: Bác sĩ xác nhận
+    ChoXacNhan --> DaHuy: Quá 60 phút chưa xác nhận (tự hủy, trả chỗ)
+    ChoXacNhan --> DeXuat: Bác sĩ đề xuất giờ khác
+    ChoXacNhan --> DaHuy: Bệnh nhân hủy
+    DeXuat: Chờ bệnh nhân chọn giờ
+    DeXuat --> DaDat: Bệnh nhân chọn một giờ
+    DeXuat --> DaHuy: Bệnh nhân từ chối hoặc hết hạn
+    DaDat: Đã đặt
+    DaDat --> DaDat: Nhắc lịch trước 24 giờ và 2 giờ
+    DaDat --> DaHuy: Hủy lịch
+    DaHuy: Đã hủy
 ```
 
 ### 6.3. Các luồng ngoại lệ & Xử lý sự cố nghiệp vụ (Exception Flows)
